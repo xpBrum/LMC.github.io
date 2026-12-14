@@ -24,6 +24,7 @@
   let mediaPathsByUrl = new Map();
   let saveQueue = Promise.resolve();
   let saveFailure;
+  let settingsMessage = "";
 
   function showGate(message = "", isError = false, content = "") {
     document.body.classList.remove("lmc-authenticated");
@@ -203,7 +204,7 @@
       try {
         const { data, error } = await client
           .from("profiles")
-          .select("role, tenant_id")
+          .select("role, tenant_id, home_tenant_id")
           .eq("id", session.user.id)
           .single();
         if (error) throw error;
@@ -219,7 +220,13 @@
             .order("name");
           if (tenantError) throw tenantError;
           tenantList = tenants;
-          adminConsole();
+          if (!profile.home_tenant_id) {
+            adminConsole();
+            return;
+          }
+          const home = tenantList.find((tenant) => tenant.id === profile.home_tenant_id);
+          if (!home) throw new Error("O espaço principal não foi encontrado.");
+          await openTenant(home);
           return;
         }
         if (profile.role !== "admin" || !profile.tenant_id) {
@@ -313,7 +320,7 @@
   function renderAuthBar() {
     const superadmin = profile.role === "superadmin";
     const tenantOptions = superadmin
-      ? `<select id="lmc-switch-tenant" aria-label="Trocar cliente">${tenantList.map((item) =>
+      ? `<select id="lmc-switch-tenant" aria-label="Trocar empresa">${tenantList.map((item) =>
         `<option value="${escapeHtml(item.id)}" ${item.id === tenantId ? "selected" : ""}>${escapeHtml(item.name)}</option>`
       ).join("")}</select>`
       : "";
@@ -321,7 +328,7 @@
       <span><b>${superadmin ? "Superadmin" : "Administrador"}</b> · ${escapeHtml(tenantName)}</span>
       ${tenantOptions}
       <button id="lmc-change-password" type="button">Alterar senha</button>
-      ${superadmin ? '<button id="lmc-create-another" type="button">Cadastrar cliente</button>' : ""}
+      ${superadmin ? '<button id="lmc-settings" type="button">Gerenciar acessos</button>' : ""}
       <button id="lmc-logout" type="button">Sair</button>
     </div>`;
     const switcher = document.getElementById("lmc-switch-tenant");
@@ -332,8 +339,80 @@
       });
     }
     document.getElementById("lmc-change-password").addEventListener("click", () => passwordForm());
-    document.getElementById("lmc-create-another")?.addEventListener("click", adminConsole);
+    document.getElementById("lmc-settings")?.addEventListener("click", app.openSettings);
     document.getElementById("lmc-logout").addEventListener("click", signOut);
+  }
+
+  function renderSettings() {
+    const view = document.getElementById("view");
+    const section = document.createElement("section");
+    section.className = "panel";
+    section.innerHTML = `<h2>Clientes e acessos</h2>
+      <p>Clientes são compartilhados entre os administradores desta empresa e não possuem login.</p>
+      <button id="lmc-add-customer" type="button">Cadastrar cliente nesta empresa</button>
+      ${profile.role === "superadmin" ? `<h3>Empresas</h3>
+        <form id="lmc-create-company">
+          <label for="lmc-company-name">Nome da empresa</label>
+          <input id="lmc-company-name" name="name" maxlength="120" required>
+          <button class="primary" type="submit">Criar empresa</button>
+        </form>
+        <h3>Convidar administrador</h3>
+        <form id="lmc-invite-admin">
+          <label for="lmc-company">Empresa</label>
+          <select id="lmc-company" name="tenantId" required>${tenantList.map((tenant) =>
+            `<option value="${escapeHtml(tenant.id)}" ${tenant.id === tenantId ? "selected" : ""}>${escapeHtml(tenant.name)}</option>`
+          ).join("")}</select>
+          <label for="lmc-invite-email">E-mail do administrador</label>
+          <input id="lmc-invite-email" name="email" type="email" required>
+          <button class="primary" type="submit">Enviar convite</button>
+          <p class="muted">O envio de convites requer SMTP configurado no Supabase.</p>
+        </form>
+        <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}`;
+    view.prepend(section);
+    section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
+    if (profile.role !== "superadmin") return;
+    for (const id of ["lmc-create-company", "lmc-invite-admin"]) {
+      section.querySelector(`#${id}`).addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = form.querySelector("button");
+        button.disabled = true;
+        const status = section.querySelector("#lmc-settings-message");
+        status.textContent = "Processando…";
+        const body = Object.fromEntries(new FormData(form));
+        try {
+          const { data, error } = await client.functions.invoke("create-client", { body });
+          if (error) {
+            let message = error.message;
+            if (error.context instanceof Response) {
+              const details = await error.context.json();
+              if (details?.error) message = details.error;
+            }
+            throw new Error(message);
+          }
+          if (data?.error) throw new Error(data.error);
+          if (id === "lmc-create-company") {
+            const { data: tenants, error: tenantsError } = await client.from("tenants").select("id, name").order("name");
+            if (tenantsError) {
+              throw new Error(`Empresa criada, mas a lista não foi atualizada: ${tenantsError.message}`);
+            }
+            tenantList = tenants;
+            renderAuthBar();
+            settingsMessage = "Empresa criada. Selecione-a para convidar um administrador.";
+            app.render();
+          } else {
+            form.reset();
+            settingsMessage = "Convite enviado ao administrador.";
+            status.textContent = settingsMessage;
+          }
+        } catch (error) {
+          settingsMessage = `Não foi possível concluir: ${error.message}`;
+          status.textContent = settingsMessage;
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
   }
 
   async function signOut() {
@@ -348,6 +427,7 @@
     profile = undefined;
     tenantId = undefined;
     tenantName = undefined;
+    settingsMessage = "";
     mediaPaths.clear();
     mediaPathsByUrl.clear();
     loginForm();
@@ -502,5 +582,6 @@
   window.LMCAuth = {
     start: initialize,
     save: saveState,
+    renderSettings,
   };
 })();

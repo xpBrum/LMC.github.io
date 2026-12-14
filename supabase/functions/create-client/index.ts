@@ -24,10 +24,10 @@ Deno.serve(async (request) => {
   const projectUrl = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const appUrl = Deno.env.get("APP_URL") ?? "https://xpbrum.github.io/LMC.html";
+  const appUrl = Deno.env.get("APP_URL");
   const authorization = request.headers.get("Authorization");
 
-  if (!projectUrl || !anonKey || !serviceRoleKey) {
+  if (!projectUrl || !anonKey || !serviceRoleKey || !appUrl) {
     console.error("Supabase function environment is incomplete.");
     return jsonResponse({ error: "A função não está configurada corretamente." }, 500);
   }
@@ -58,7 +58,7 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Não foi possível verificar seu perfil." }, 500);
   }
   if (callerProfile?.role !== "superadmin") {
-    return jsonResponse({ error: "Apenas a superadmin pode criar clientes." }, 403);
+    return jsonResponse({ error: "Apenas a superadmin pode gerenciar empresas e administradores." }, 403);
   }
 
   let body: unknown;
@@ -73,36 +73,47 @@ Deno.serve(async (request) => {
   }
 
   const name = "name" in body && typeof body.name === "string" ? body.name.trim() : "";
+  const tenantId = "tenantId" in body && typeof body.tenantId === "string" ? body.tenantId : "";
   const email = "email" in body && typeof body.email === "string"
     ? body.email.trim().toLowerCase()
     : "";
-  if (name.length < 1 || name.length > 120) {
-    return jsonResponse({ error: "O nome deve ter entre 1 e 120 caracteres." }, 400);
+  if ((!tenantId && (name.length < 1 || name.length > 120)) || (tenantId && name)) {
+    return jsonResponse({ error: "Informe uma empresa existente ou um nome de empresa válido." }, 400);
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (tenantId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)) {
+    return jsonResponse({ error: "Empresa inválida." }, 400);
+  }
+  if ((tenantId && !email) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     return jsonResponse({ error: "Informe um e-mail válido." }, 400);
   }
 
-  const { data: tenant, error: tenantError } = await adminClient
-    .from("tenants")
-    .insert({ name })
-    .select("id, name")
-    .single();
-
-  if (tenantError) {
-    console.error("Could not create the tenant.");
-    return jsonResponse({ error: "Não foi possível criar o cliente." }, 500);
+  let tenant: { id: string; name: string };
+  const createdTenant = !tenantId;
+  if (tenantId) {
+    const { data, error } = await adminClient.from("tenants").select("id, name").eq("id", tenantId).maybeSingle();
+    if (error) {
+      console.error("Could not find the tenant.", error);
+      return jsonResponse({ error: "Não foi possível consultar a empresa." }, 500);
+    }
+    if (!data) return jsonResponse({ error: "Empresa não encontrada." }, 404);
+    tenant = data;
+  } else {
+    const { data, error } = await adminClient.from("tenants").insert({ name }).select("id, name").single();
+    if (error) {
+      console.error("Could not create the tenant.", error);
+      return jsonResponse({ error: "Não foi possível criar a empresa." }, 500);
+    }
+    tenant = data;
+    const { error: dataError } = await adminClient.from("tenant_data").insert({ tenant_id: tenant.id });
+    if (dataError) {
+      const { error: cleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
+      if (cleanupError) console.error("Could not clean up an uninitialized tenant.", cleanupError);
+      console.error("Could not initialize tenant data.", dataError);
+      return jsonResponse({ error: "Não foi possível inicializar os dados da empresa." }, 500);
+    }
   }
 
-  const { error: dataError } = await adminClient
-    .from("tenant_data")
-    .insert({ tenant_id: tenant.id });
-  if (dataError) {
-    const { error: cleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
-    if (cleanupError) console.error("Could not clean up an uninitialized tenant.");
-    console.error("Could not initialize tenant data.");
-    return jsonResponse({ error: "Não foi possível inicializar os dados do cliente." }, 500);
-  }
+  if (!email) return jsonResponse({ tenant }, 201);
 
   const { data: invitation, error: invitationError } = await adminClient.auth.admin
     .inviteUserByEmail(email, {
@@ -115,9 +126,11 @@ Deno.serve(async (request) => {
       const { error: userCleanupError } = await adminClient.auth.admin.deleteUser(invitation.user.id);
       if (userCleanupError) console.error("Could not remove a partially invited user.");
     }
-    const { error: cleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
-    if (cleanupError) console.error("Could not clean up a tenant after invitation failure.");
-    console.error("Could not send the client invitation.");
+    if (createdTenant) {
+      const { error: cleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
+      if (cleanupError) console.error("Could not clean up a tenant after invitation failure.", cleanupError);
+    }
+    console.error("Could not send the administrator invitation.", invitationError);
     return jsonResponse({ error: "Não foi possível enviar o convite. Confira o e-mail e o SMTP." }, 400);
   }
 
@@ -130,8 +143,10 @@ Deno.serve(async (request) => {
   if (assignmentError) {
     const { error: userCleanupError } = await adminClient.auth.admin.deleteUser(invitation.user.id);
     if (userCleanupError) console.error("Could not remove the invited user after profile assignment failure.");
-    const { error: tenantCleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
-    if (tenantCleanupError) console.error("Could not remove the tenant after profile assignment failure.");
+    if (createdTenant) {
+      const { error: tenantCleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
+      if (tenantCleanupError) console.error("Could not remove the tenant after profile assignment failure.", tenantCleanupError);
+    }
     console.error("Could not assign the invited user to the tenant.");
     return jsonResponse({ error: "O convite não pôde ser associado ao cliente." }, 500);
   }

@@ -52,13 +52,16 @@ supabase functions deploy create-client
 
 O Supabase fornece à função `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` no ambiente de execução. Não copie a chave `service_role` para o navegador, para o repositório ou para este arquivo.
 
+Para uma instalação existente, execute novamente `supabase/schema.sql` para adicionar `profiles.home_tenant_id`. Depois de criar um espaço principal em `tenants` e inicializá-lo em `tenant_data`, associe seu ID ao perfil da superadmin em `profiles.home_tenant_id`. Sem essa associação, ela continuará na tela de seleção de empresas.
+
 ## 4. Uso
 
-- A superadmin entra com sua conta, visualiza a lista de clientes e pode abrir cada espaço de trabalho.
-- Para criar um cliente, informa o nome e o e-mail do administrador. A função cria um espaço vazio e envia um convite para a pessoa definir sua própria senha.
-- O administrador do cliente só acessa os dados e arquivos do próprio cliente. As regras RLS e as políticas do Storage aplicam essa separação também no servidor.
+- A superadmin entra no seu espaço principal e pode trocar de empresa pelo seletor superior.
+- Em **Configurações**, a superadmin cria empresas e convida administradores para uma empresa existente. Convites por e-mail dependem de SMTP configurado.
+- Clientes são cadastros de pessoas atendidas, não contas de acesso. São compartilhados entre os administradores da mesma empresa e cadastrados na aba **Clientes** ou pelo atalho em **Configurações**.
+- Cada administrador acessa apenas os dados e arquivos da própria empresa. As regras RLS e as políticas do Storage aplicam essa separação também no servidor.
 - Imagens e documentos são armazenados no bucket privado `tenant-media`, com limite de 10 MB por arquivo.
 - Os dados e arquivos que estavam embutidos no HTML foram removidos dessa versão para não ficarem acessíveis no repositório público. A cópia original em Downloads não foi alterada.
-- O conteúdo que ainda esteja salvo no IndexedDB de um navegador não é importado nem compartilhado automaticamente. Novos clientes começam sem dados e a migração pode ser planejada separadamente.
+- O conteúdo que ainda esteja salvo no IndexedDB de um navegador não é importado nem compartilhado automaticamente. Novas empresas começam sem dados e a migração pode ser planejada separadamente.
 
 Use o site em HTTPS (GitHub Pages) ou em um servidor local. Abrir o HTML diretamente por `file://` não é um modo suportado para autenticação.

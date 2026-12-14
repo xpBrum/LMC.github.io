@@ -17,6 +17,9 @@ create table if not exists public.profiles (
   )
 );
 
+alter table public.profiles
+  add column if not exists home_tenant_id uuid references public.tenants (id) on delete set null;
+
 create table if not exists public.tenant_data (
   tenant_id uuid primary key references public.tenants (id) on delete cascade,
   data jsonb not null default '{
