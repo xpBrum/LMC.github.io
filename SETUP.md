@@ -1,0 +1,54 @@
+# Configuração de acesso e clientes
+
+A aplicação depende de Supabase para autenticação, dados compartilhados e isolamento entre clientes. O HTML estático pode continuar no GitHub Pages; a chave `anon`/`publishable` do navegador é pública por definição. A chave `service_role` nunca deve entrar em arquivos do site.
+
+## 1. Preparar o Supabase
+
+1. Crie um projeto Supabase e configure um SMTP para convites por e-mail.
+2. No SQL Editor, execute [`supabase/schema.sql`](supabase/schema.sql).
+3. Em **Authentication → URL Configuration**, configure o Site URL para `https://xpbrum.github.io/LMC/` (ou para o endereço usado pelo seu GitHub Pages) e permita esse endereço nas URLs de redirecionamento.
+4. Preencha `supabase-config.js` com a URL do projeto e a chave pública `anon`/`publishable`. Essa chave não é uma senha; o controle de acesso é feito pelas políticas RLS do banco.
+5. Publique `LMC.html`, `auth.js` e `supabase-config.js` na raiz publicada do GitHub Pages.
+
+## 2. Criar a conta superadmin
+
+1. No Supabase, convide/crie o usuário com o e-mail da superadmin solicitada. A própria pessoa deve definir uma senha forte; não existe senha padrão no código.
+2. Depois que o usuário aparecer em **Authentication → Users**, execute no SQL Editor, como administrador do projeto:
+
+   ```sql
+   update public.profiles p
+   set role = 'superadmin', tenant_id = null
+   from auth.users u
+   where p.id = u.id
+     and lower(u.email) = lower('laismchagas.ec@gmail.com')
+     and not exists (
+       select 1 from public.profiles existing
+       where existing.role = 'superadmin'
+     )
+   returning p.id, p.role;
+   ```
+
+   A atualização só promove a conta se ainda não existir uma superadmin. Se nenhuma linha for retornada, confirme que a conta já existe e que não há outra superadmin.
+
+## 3. Publicar a função de convites
+
+Com o Supabase CLI instalado e autenticado, vincule o projeto e publique a função:
+
+```powershell
+supabase login
+supabase link --project-ref SEU_PROJECT_REF
+supabase functions deploy create-client
+```
+
+O Supabase fornece à função `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` no ambiente de execução. Não copie a chave `service_role` para o navegador, para o repositório ou para este arquivo.
+
+## 4. Uso
+
+- A superadmin entra com sua conta, visualiza a lista de clientes e pode abrir cada espaço de trabalho.
+- Para criar um cliente, informa o nome e o e-mail do administrador. A função cria um espaço vazio e envia um convite para a pessoa definir sua própria senha.
+- O administrador do cliente só acessa os dados e arquivos do próprio cliente. As regras RLS e as políticas do Storage aplicam essa separação também no servidor.
+- Imagens e documentos são armazenados no bucket privado `tenant-media`, com limite de 10 MB por arquivo.
+- Os dados e arquivos que estavam embutidos no HTML foram removidos dessa versão para não ficarem acessíveis no repositório público. A cópia original em Downloads não foi alterada.
+- O conteúdo que ainda esteja salvo no IndexedDB de um navegador não é importado nem compartilhado automaticamente. Novos clientes começam sem dados e a migração pode ser planejada separadamente.
+
+Use o site em HTTPS (GitHub Pages) ou em um servidor local. Abrir o HTML diretamente por `file://` não é um modo suportado para autenticação.

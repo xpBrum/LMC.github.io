@@ -1,0 +1,506 @@
+(() => {
+  const gate = document.getElementById("lmc-auth-gate");
+  const bar = document.getElementById("lmc-auth-bar");
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    })[char]);
+
+  let client;
+  let app;
+  let session;
+  let profile;
+  let tenantId;
+  let tenantName;
+  let tenantList = [];
+  let loadingSession;
+  let tenantLoadSequence = 0;
+  let recoveryPending = false;
+  let mediaPaths = new Set();
+  let mediaPathsByUrl = new Map();
+  let saveQueue = Promise.resolve();
+  let saveFailure;
+
+  function showGate(message = "", isError = false, content = "") {
+    document.body.classList.remove("lmc-authenticated");
+    gate.innerHTML = `<section class="lmc-auth-card">
+      <div class="eyebrow">Central de gestão</div>
+      <h1>Acesso à LMC</h1>
+      <p class="muted">Entre com o e-mail e a senha da sua conta.</p>
+      ${message ? `<p class="lmc-auth-message ${isError ? "error" : ""}" role="status">${escapeHtml(message)}</p>` : ""}
+      ${content}
+    </section>`;
+    bar.innerHTML = "";
+  }
+
+  function loginForm() {
+    showGate("", false, `<form id="lmc-login">
+      <label for="lmc-email">E-mail</label>
+      <input id="lmc-email" name="email" type="email" autocomplete="username" required>
+      <label for="lmc-password">Senha</label>
+      <input id="lmc-password" name="password" type="password" autocomplete="current-password" required>
+      <button class="primary" type="submit">Entrar</button>
+      <p class="muted">O acesso é individual e os dados ficam separados por cliente.</p>
+    </form>`);
+    document.getElementById("lmc-login").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        const { data, error } = await client.auth.signInWithPassword({
+          email: form.elements.namedItem("email").value.trim(),
+          password: form.elements.namedItem("password").value,
+        });
+        if (error) throw error;
+        await activateSession(data.session);
+      } catch (error) {
+        loginFormWithError(error.message);
+      }
+    });
+  }
+
+  function loginFormWithError(message) {
+    loginForm();
+    const status = gate.querySelector(".lmc-auth-card");
+    const alert = document.createElement("p");
+    alert.className = "lmc-auth-message error";
+    alert.setAttribute("role", "alert");
+    alert.textContent = message;
+    status.insertBefore(alert, status.querySelector("form"));
+  }
+
+  function passwordForm(message = "Defina uma senha pessoal para concluir o acesso.") {
+    showGate(message, false, `<form id="lmc-set-password">
+      <label for="lmc-new-password">Nova senha (mínimo de 12 caracteres)</label>
+      <input id="lmc-new-password" name="password" type="password" autocomplete="new-password" minlength="12" required>
+      <label for="lmc-confirm-password">Confirme a nova senha</label>
+      <input id="lmc-confirm-password" name="confirmation" type="password" autocomplete="new-password" minlength="12" required>
+      <button class="primary" type="submit">Salvar senha</button>
+    </form>`);
+    document.getElementById("lmc-set-password").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const password = form.elements.namedItem("password").value;
+      const confirmation = form.elements.namedItem("confirmation").value;
+      if (password !== confirmation) {
+        passwordForm("As senhas não coincidem.");
+        return;
+      }
+      if (password.length < 12) {
+        passwordForm("Use uma senha com pelo menos 12 caracteres.");
+        return;
+      }
+      try {
+        const { error } = await client.auth.updateUser({
+          password,
+          data: { lmc_invite: false },
+        });
+        if (error) throw error;
+        recoveryPending = false;
+        const { data, error: sessionError } = await client.auth.getSession();
+        if (sessionError) throw sessionError;
+        await activateSession(data.session);
+      } catch (error) {
+        passwordForm(`Não foi possível salvar a senha: ${error.message}`);
+      }
+    });
+  }
+
+  function adminConsole() {
+    const options = tenantList.map((tenant) =>
+      `<option value="${escapeHtml(tenant.id)}">${escapeHtml(tenant.name)}</option>`
+    ).join("");
+    showGate("", false, `<div class="lmc-admin-console">
+      <h2>Clientes</h2>
+      <form id="lmc-select-tenant">
+        <label for="lmc-tenant">Selecionar cliente</label>
+        <select id="lmc-tenant" name="tenant" required>
+          <option value="">Escolha um cliente</option>${options}
+        </select>
+        <button class="primary" type="submit" ${tenantList.length ? "" : "disabled"}>Abrir acesso</button>
+      </form>
+      <hr>
+      <h2>Criar cliente e convidar administrador</h2>
+      <form id="lmc-create-tenant">
+        <label for="lmc-tenant-name">Nome do cliente</label>
+        <input id="lmc-tenant-name" name="name" maxlength="120" required>
+        <label for="lmc-admin-email">E-mail do administrador</label>
+        <input id="lmc-admin-email" name="email" type="email" autocomplete="email" required>
+        <button class="primary" type="submit">Criar e enviar convite</button>
+        <p class="muted">O convite permite que a pessoa defina a própria senha. O cliente começa com dados vazios.</p>
+      </form>
+      <button id="lmc-logout" type="button">Sair</button>
+    </div>`);
+
+    document.getElementById("lmc-select-tenant").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const id = event.currentTarget.elements.namedItem("tenant").value;
+      const selected = tenantList.find((tenant) => tenant.id === id);
+      if (!selected) return;
+      await openTenant(selected);
+    });
+
+    document.getElementById("lmc-create-tenant").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      const name = form.elements.namedItem("name").value.trim();
+      const email = form.elements.namedItem("email").value.trim();
+      showGate("Criando cliente e enviando o convite…");
+      try {
+        const { data, error } = await client.functions.invoke("create-client", {
+          body: { name, email },
+        });
+        if (error) {
+          let message = error.message;
+          if (error.context instanceof Response) {
+            const details = await error.context.json();
+            if (details?.error) message = details.error;
+          }
+          throw new Error(message);
+        }
+        if (data?.error) throw new Error(data.error);
+        const { data: refreshed, error: tenantsError } = await client
+          .from("tenants")
+          .select("id, name")
+          .order("name");
+        if (tenantsError) throw tenantsError;
+        tenantList = refreshed;
+        const created = tenantList.find((tenant) => tenant.id === data.tenant.id);
+        if (!created) throw new Error("O cliente foi criado, mas não apareceu na lista.");
+        await openTenant(created);
+      } catch (error) {
+        adminConsoleWithError(error.message);
+      }
+    });
+
+    document.getElementById("lmc-logout").addEventListener("click", signOut);
+  }
+
+  function adminConsoleWithError(message) {
+    adminConsole();
+    const alert = document.createElement("p");
+    alert.className = "lmc-auth-message error";
+    alert.setAttribute("role", "alert");
+    alert.textContent = message;
+    gate.querySelector(".lmc-auth-card").insertBefore(alert, gate.querySelector(".lmc-admin-console"));
+  }
+
+  async function activateSession(nextSession) {
+    if (!nextSession) {
+      loginForm();
+      return;
+    }
+    if (loadingSession) return loadingSession;
+    session = nextSession;
+    loadingSession = (async () => {
+      try {
+        const { data, error } = await client
+          .from("profiles")
+          .select("role, tenant_id")
+          .eq("id", session.user.id)
+          .single();
+        if (error) throw error;
+        profile = data;
+        if (profile.role === "pending") {
+          showGate("Sua conta foi criada, mas ainda não recebeu um perfil. Solicite a ativação à superadmin.", true);
+          return;
+        }
+        if (profile.role === "superadmin") {
+          const { data: tenants, error: tenantError } = await client
+            .from("tenants")
+            .select("id, name")
+            .order("name");
+          if (tenantError) throw tenantError;
+          tenantList = tenants;
+          adminConsole();
+          return;
+        }
+        if (profile.role !== "admin" || !profile.tenant_id) {
+          throw new Error("O perfil de acesso não está configurado corretamente.");
+        }
+        const { data: tenant, error: tenantError } = await client
+          .from("tenants")
+          .select("id, name")
+          .eq("id", profile.tenant_id)
+          .single();
+        if (tenantError) throw tenantError;
+        await openTenant(tenant);
+      } catch (error) {
+        showGate(`Não foi possível carregar sua conta: ${error.message}`, true);
+      }
+    })();
+    try {
+      await loadingSession;
+    } finally {
+      loadingSession = undefined;
+    }
+  }
+
+  async function openTenant(tenant) {
+    const loadSequence = ++tenantLoadSequence;
+    if (tenantId && tenantId !== tenant.id) {
+      showGate("Salvando alterações antes de trocar de cliente…");
+      await saveQueue;
+      if (saveFailure) {
+        document.body.classList.add("lmc-authenticated");
+        renderAuthBar();
+        app.render();
+        alert(`A troca de cliente foi cancelada porque as alterações não foram salvas: ${saveFailure.message}`);
+        return;
+      }
+    }
+    if (loadSequence !== tenantLoadSequence) return;
+    showGate("Carregando o espaço de trabalho…");
+    const { data, error } = await client
+      .from("tenant_data")
+      .select("data")
+      .eq("tenant_id", tenant.id)
+      .single();
+    if (error) {
+      showGate(`Não foi possível carregar os dados deste cliente: ${error.message}`, true);
+      return;
+    }
+    if (!data?.data || typeof data.data !== "object") {
+      showGate("Os dados deste cliente não estão inicializados. Contate a superadmin.", true);
+      return;
+    }
+    try {
+      const files = await hydrateFiles(data.data, tenant.id);
+      if (loadSequence !== tenantLoadSequence) return;
+      tenantId = tenant.id;
+      tenantName = tenant.name;
+      mediaPaths = files.paths;
+      mediaPathsByUrl = files.pathsByUrl;
+      app.setData(data.data);
+      document.body.classList.add("lmc-authenticated");
+      renderAuthBar();
+      app.render();
+    } catch (mediaError) {
+      showGate(`Não foi possível carregar os arquivos do cliente: ${mediaError.message}`, true);
+    }
+  }
+
+  async function hydrateFiles(state, selectedTenantId) {
+    const paths = new Set();
+    const pathsByUrl = new Map();
+    for (const collection of ["media", "docs"]) {
+      if (!Array.isArray(state[collection])) {
+        throw new Error(`Formato de dados inválido (${collection}).`);
+      }
+      for (const item of state[collection]) {
+        if (typeof item.data !== "string" || !item.data.startsWith("storage://")) continue;
+        const path = item.data.slice("storage://".length);
+        if (!path.startsWith(`${selectedTenantId}/`)) throw new Error("Arquivo associado a outro cliente.");
+        const { data, error } = await client.storage
+          .from("tenant-media")
+          .createSignedUrl(path, 604800);
+        if (error) throw error;
+        paths.add(path);
+        pathsByUrl.set(data.signedUrl, path);
+        item.data = data.signedUrl;
+      }
+    }
+    return { paths, pathsByUrl };
+  }
+
+  function renderAuthBar() {
+    const superadmin = profile.role === "superadmin";
+    const tenantOptions = superadmin
+      ? `<select id="lmc-switch-tenant" aria-label="Trocar cliente">${tenantList.map((item) =>
+        `<option value="${escapeHtml(item.id)}" ${item.id === tenantId ? "selected" : ""}>${escapeHtml(item.name)}</option>`
+      ).join("")}</select>`
+      : "";
+    bar.innerHTML = `<div class="lmc-auth-bar">
+      <span><b>${superadmin ? "Superadmin" : "Administrador"}</b> · ${escapeHtml(tenantName)}</span>
+      ${tenantOptions}
+      <button id="lmc-change-password" type="button">Alterar senha</button>
+      ${superadmin ? '<button id="lmc-create-another" type="button">Cadastrar cliente</button>' : ""}
+      <button id="lmc-logout" type="button">Sair</button>
+    </div>`;
+    const switcher = document.getElementById("lmc-switch-tenant");
+    if (switcher) {
+      switcher.addEventListener("change", () => {
+        const selected = tenantList.find((item) => item.id === switcher.value);
+        if (selected) openTenant(selected);
+      });
+    }
+    document.getElementById("lmc-change-password").addEventListener("click", () => passwordForm());
+    document.getElementById("lmc-create-another")?.addEventListener("click", adminConsole);
+    document.getElementById("lmc-logout").addEventListener("click", signOut);
+  }
+
+  async function signOut() {
+    try {
+      const { error } = await client.auth.signOut();
+      if (error) throw error;
+    } catch (error) {
+      alert(`Não foi possível encerrar a sessão: ${error.message}`);
+      return;
+    }
+    session = undefined;
+    profile = undefined;
+    tenantId = undefined;
+    tenantName = undefined;
+    mediaPaths.clear();
+    mediaPathsByUrl.clear();
+    loginForm();
+  }
+
+  async function saveState(state) {
+    if (!session || !tenantId) {
+      alert("Entre em uma conta e selecione um cliente antes de salvar.");
+      return;
+    }
+    const targetTenantId = tenantId;
+    saveQueue = saveQueue.then(async () => {
+      const priorPaths = new Set(mediaPaths);
+      const priorPathsByUrl = new Map(mediaPathsByUrl);
+      const snapshot = JSON.parse(JSON.stringify(state));
+      const oldPaths = priorPaths;
+      const newPaths = new Set();
+      const uploadedPaths = [];
+      let dataSaved = false;
+      try {
+        for (const collection of ["media", "docs"]) {
+          for (const item of snapshot[collection] || []) {
+            if (typeof item.data !== "string") continue;
+            if (item.data.startsWith("storage://")) {
+              const path = item.data.slice("storage://".length);
+              if (!path.startsWith(`${targetTenantId}/`)) throw new Error("Arquivo associado a outro cliente.");
+              newPaths.add(path);
+              continue;
+            }
+            const knownPath = priorPathsByUrl.get(item.data);
+            if (knownPath) {
+              newPaths.add(knownPath);
+              item.data = `storage://${knownPath}`;
+              continue;
+            }
+            const match = item.data.match(/^data:([^;,]+);base64,([\s\S]+)$/);
+            if (!match) continue;
+            if (match[2].length > 14000000) {
+              throw new Error("Cada arquivo deve ter no máximo 10 MB.");
+            }
+            const bytes = Uint8Array.from(atob(match[2]), (char) => char.charCodeAt(0));
+            if (bytes.byteLength > 10485760) {
+              throw new Error("Cada arquivo deve ter no máximo 10 MB.");
+            }
+            const path = `${targetTenantId}/${crypto.randomUUID()}`;
+            const { error: uploadError } = await client.storage
+              .from("tenant-media")
+              .upload(path, new Blob([bytes], { type: match[1] }), {
+                contentType: match[1],
+                upsert: false,
+              });
+            if (uploadError) throw uploadError;
+            uploadedPaths.push(path);
+            newPaths.add(path);
+            item.data = `storage://${path}`;
+          }
+        }
+
+        const { error } = await client.from("tenant_data").upsert(
+          { tenant_id: targetTenantId, data: snapshot, updated_at: new Date().toISOString() },
+          { onConflict: "tenant_id" },
+        );
+        if (error) throw error;
+        dataSaved = true;
+
+        const removedPaths = [...oldPaths].filter((path) => !newPaths.has(path));
+        if (removedPaths.length) {
+          const { error: removeError } = await client.storage
+            .from("tenant-media")
+            .remove(removedPaths);
+          if (removeError) throw removeError;
+        }
+
+        const newPathsByUrl = new Map();
+        for (const collection of ["media", "docs"]) {
+          for (let index = 0; index < (state[collection] || []).length; index += 1) {
+            const item = state[collection][index];
+            const storageRef = snapshot[collection]?.[index]?.data;
+            if (typeof storageRef !== "string" || !storageRef.startsWith("storage://")) continue;
+            const path = storageRef.slice("storage://".length);
+            const { data: signed, error: signError } = await client.storage
+              .from("tenant-media")
+              .createSignedUrl(path, 604800);
+            if (signError) throw signError;
+            item.data = signed.signedUrl;
+            newPathsByUrl.set(signed.signedUrl, path);
+          }
+        }
+        if (targetTenantId === tenantId) {
+          mediaPaths = newPaths;
+          mediaPathsByUrl = newPathsByUrl;
+        }
+        saveFailure = undefined;
+        app.render();
+      } catch (error) {
+        saveFailure = error;
+        if (uploadedPaths.length && !dataSaved) {
+          const { error: cleanupError } = await client.storage
+            .from("tenant-media")
+            .remove(uploadedPaths);
+          if (cleanupError) {
+            console.error("Não foi possível limpar arquivos de mídia não salvos.", cleanupError);
+          }
+        }
+        alert(`Não foi possível salvar no servidor: ${error.message}`);
+      }
+    });
+    await saveQueue;
+  }
+
+  async function initialize(appApi) {
+    app = appApi;
+    const config = window.LMC_SUPABASE_CONFIG;
+    if (!config?.url || !config?.anonKey || !window.supabase?.createClient) {
+      showGate("Configure o Supabase antes de entrar. Consulte supabase-config.example.js e SETUP.md.", true);
+      return;
+    }
+
+    client = window.supabase.createClient(config.url, config.anonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    });
+    client.auth.onAuthStateChange((event, nextSession) => {
+      if (event === "PASSWORD_RECOVERY" && nextSession) {
+        session = nextSession;
+        recoveryPending = true;
+        passwordForm();
+      }
+    });
+
+    try {
+      const { data, error } = await client.auth.getSession();
+      if (error) throw error;
+      if (data.session) {
+        session = data.session;
+        if (recoveryPending || data.session.user.user_metadata?.lmc_invite === true) {
+          passwordForm();
+        } else {
+          await activateSession(data.session);
+        }
+      } else {
+        loginForm();
+      }
+    } catch (error) {
+      showGate(`Não foi possível iniciar a autenticação: ${error.message}`, true);
+    }
+  }
+
+  window.LMCAuth = {
+    start: initialize,
+    save: saveState,
+  };
+})();
