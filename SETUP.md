@@ -7,14 +7,14 @@ A aplicação depende de Supabase para autenticação, dados compartilhados e is
 O repositório canônico é [`xpBrum/LMC.github.io`](https://github.com/xpBrum/LMC.github.io); o endereço antigo `xpBrum/LMC` redireciona para ele.
 
 1. Em **Settings → Pages**, selecione **Deploy from a branch**, branch `main` e pasta `/(root)`, depois salve.
-2. O site ficará disponível em `https://xpbrum.github.io/`. A página inicial encaminha para `LMC.html`.
+2. O site ficará disponível em `https://xpbrum.github.io/LMC.github.io/`. A página inicial encaminha para `LMC.html`.
 
 ## 1. Preparar o Supabase
 
 1. Crie um projeto Supabase e configure um SMTP para convites por e-mail.
 2. No SQL Editor, execute [`supabase/schema.sql`](supabase/schema.sql).
-3. Em **Authentication → URL Configuration**, configure o Site URL para `https://xpbrum.github.io/LMC.html` e adicione às URLs permitidas:
-   - `https://xpbrum.github.io/LMC.html`
+3. Em **Authentication → URL Configuration**, configure o Site URL para `https://xpbrum.github.io/LMC.github.io/LMC.html` e adicione às URLs permitidas:
+   - `https://xpbrum.github.io/LMC.github.io/LMC.html`
    - `http://127.0.0.1:8000/LMC.html` (desenvolvimento local)
 4. Preencha `supabase-config.js` com a URL do projeto e a chave pública `anon`/`publishable`. Essa chave não é uma senha; o controle de acesso é feito pelas políticas RLS do banco.
 5. Publique as alterações na branch `main`; o GitHub Pages serve os arquivos da raiz automaticamente. Nunca inclua senha ou chave `service_role` no repositório.
@@ -46,7 +46,7 @@ Com o Supabase CLI instalado e autenticado, vincule o projeto e publique a funç
 ```powershell
 supabase login
 supabase link --project-ref SEU_PROJECT_REF
-supabase secrets set APP_URL="https://xpbrum.github.io/LMC.html"
+supabase secrets set APP_URL="https://xpbrum.github.io/LMC.github.io/LMC.html"
 supabase functions deploy create-client
 ```
 
