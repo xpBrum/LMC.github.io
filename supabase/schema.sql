@@ -20,6 +20,9 @@ create table if not exists public.profiles (
 alter table public.profiles
   add column if not exists home_tenant_id uuid references public.tenants (id) on delete set null;
 
+alter table public.profiles
+  add column if not exists must_change_password boolean not null default false;
+
 create table if not exists public.tenant_data (
   tenant_id uuid primary key references public.tenants (id) on delete cascade,
   data jsonb not null default '{
@@ -101,7 +104,8 @@ as $$
   select tenant_id
   from public.profiles
   where id = (select auth.uid())
-    and role = 'admin';
+    and role = 'admin'
+    and not must_change_password;
 $$;
 
 revoke all on function public.create_pending_profile() from public, anon, authenticated;
@@ -158,6 +162,9 @@ create policy tenant_data_update_accessible
 revoke all on public.profiles, public.tenants, public.tenant_data from anon, authenticated;
 grant select on public.profiles, public.tenants to authenticated;
 grant select, insert, update on public.tenant_data to authenticated;
+grant select, insert, update on public.profiles to service_role;
+grant select, insert, delete on public.tenants to service_role;
+grant insert on public.tenant_data to service_role;
 
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('tenant-media', 'tenant-media', false, 10485760)

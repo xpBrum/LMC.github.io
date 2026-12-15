@@ -24,10 +24,9 @@ Deno.serve(async (request) => {
   const projectUrl = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const appUrl = Deno.env.get("APP_URL");
   const authorization = request.headers.get("Authorization");
 
-  if (!projectUrl || !anonKey || !serviceRoleKey || !appUrl) {
+  if (!projectUrl || !anonKey || !serviceRoleKey) {
     console.error("Supabase function environment is incomplete.");
     return jsonResponse({ error: "A função não está configurada corretamente." }, 500);
   }
@@ -49,18 +48,14 @@ Deno.serve(async (request) => {
   });
   const { data: callerProfile, error: profileError } = await adminClient
     .from("profiles")
-    .select("role")
+    .select("role, must_change_password")
     .eq("id", callerData.user.id)
     .maybeSingle();
 
   if (profileError) {
-    console.error("Could not verify the caller's profile.");
+    console.error("Could not verify the caller's profile.", profileError);
     return jsonResponse({ error: "Não foi possível verificar seu perfil." }, 500);
   }
-  if (callerProfile?.role !== "superadmin") {
-    return jsonResponse({ error: "Apenas a superadmin pode gerenciar empresas e administradores." }, 403);
-  }
-
   let body: unknown;
   try {
     body = await request.json();
@@ -72,12 +67,68 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Dados do cliente inválidos." }, 400);
   }
 
+  if ("action" in body && body.action === "change-password") {
+    if (!callerProfile?.must_change_password) {
+      return jsonResponse({ error: "A troca de senha inicial não está pendente." }, 403);
+    }
+    const password = "password" in body && typeof body.password === "string" ? body.password : "";
+    const currentPassword = "currentPassword" in body && typeof body.currentPassword === "string"
+      ? body.currentPassword
+      : "";
+    if (password.length < 12 || password.length > 72) {
+      return jsonResponse({ error: "A senha deve ter entre 12 e 72 caracteres." }, 400);
+    }
+    if (!currentPassword || password === currentPassword || !callerData.user.email) {
+      return jsonResponse({ error: "Informe a senha temporária e escolha uma senha diferente." }, 400);
+    }
+    const verificationClient = createClient(projectUrl, anonKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const { data: verified, error: verifyError } = await verificationClient.auth.signInWithPassword({
+      email: callerData.user.email,
+      password: currentPassword,
+    });
+    if (verifyError || verified.user?.id !== callerData.user.id) {
+      return jsonResponse({ error: "Não foi possível confirmar a senha temporária." }, 401);
+    }
+    const { error: signOutError } = await verificationClient.auth.signOut({ scope: "local" });
+    if (signOutError) {
+      console.error("Could not close the password-verification session.", signOutError);
+      return jsonResponse({ error: "Não foi possível confirmar a senha com segurança. Tente novamente." }, 500);
+    }
+    const { error: passwordError } = await adminClient.auth.admin.updateUserById(callerData.user.id, {
+      password,
+      user_metadata: { ...callerData.user.user_metadata, lmc_invite: false },
+    });
+    if (passwordError) {
+      console.error("Could not change the initial password.", passwordError);
+      return jsonResponse({ error: "Não foi possível alterar a senha inicial." }, 500);
+    }
+    const { error: updateError } = await adminClient.from("profiles")
+      .update({ must_change_password: false })
+      .eq("id", callerData.user.id)
+      .select("id")
+      .single();
+    if (updateError) {
+      console.error("Could not complete the initial password change.", updateError);
+      return jsonResponse({ error: "A senha foi alterada, mas o acesso ainda não foi liberado. Entre novamente e tente outra vez." }, 500);
+    }
+    return jsonResponse({ success: true });
+  }
+
+  if (callerProfile?.role !== "superadmin") {
+    return jsonResponse({ error: "Apenas a superadmin pode gerenciar empresas e administradores." }, 403);
+  }
+
   const name = "name" in body && typeof body.name === "string" ? body.name.trim() : "";
   const tenantId = "tenantId" in body && typeof body.tenantId === "string" ? body.tenantId : "";
   const email = "email" in body && typeof body.email === "string"
     ? body.email.trim().toLowerCase()
     : "";
-  if ((!tenantId && (name.length < 1 || name.length > 120)) || (tenantId && name)) {
+  if (tenantId && (!("action" in body) || body.action !== "create-admin")) {
+    return jsonResponse({ error: "Atualize a página antes de criar um administrador." }, 400);
+  }
+  if ((!tenantId && (name.length < 1 || name.length > 120)) || (tenantId && name) || (!tenantId && email)) {
     return jsonResponse({ error: "Informe uma empresa existente ou um nome de empresa válido." }, 400);
   }
   if (tenantId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)) {
@@ -88,7 +139,6 @@ Deno.serve(async (request) => {
   }
 
   let tenant: { id: string; name: string };
-  const createdTenant = !tenantId;
   if (tenantId) {
     const { data, error } = await adminClient.from("tenants").select("id, name").eq("id", tenantId).maybeSingle();
     if (error) {
@@ -115,41 +165,34 @@ Deno.serve(async (request) => {
 
   if (!email) return jsonResponse({ tenant }, 201);
 
-  const { data: invitation, error: invitationError } = await adminClient.auth.admin
-    .inviteUserByEmail(email, {
-      data: { lmc_invite: true },
-      redirectTo: appUrl,
-    });
-
-  if (invitationError || !invitation.user) {
-    if (invitation?.user) {
-      const { error: userCleanupError } = await adminClient.auth.admin.deleteUser(invitation.user.id);
-      if (userCleanupError) console.error("Could not remove a partially invited user.");
-    }
-    if (createdTenant) {
-      const { error: cleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
-      if (cleanupError) console.error("Could not clean up a tenant after invitation failure.", cleanupError);
-    }
-    console.error("Could not send the administrator invitation.", invitationError);
-    return jsonResponse({ error: "Não foi possível enviar o convite. Confira o e-mail e o SMTP." }, 400);
+  const randomBytes = crypto.getRandomValues(new Uint8Array(32));
+  const temporaryPassword = btoa(String.fromCharCode(...randomBytes))
+    .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  const { data: created, error: createError } = await adminClient.auth.admin.createUser({
+    email,
+    password: temporaryPassword,
+    email_confirm: true,
+  });
+  if (createError || !created.user) {
+    console.error("Could not create the administrator.", createError);
+    return jsonResponse({ error: "Não foi possível criar o administrador. Verifique se o e-mail já está cadastrado." }, 400);
   }
 
   const { error: assignmentError } = await adminClient.from("profiles").upsert({
-    id: invitation.user.id,
+    id: created.user.id,
     role: "admin",
     tenant_id: tenant.id,
+    must_change_password: true,
   });
 
   if (assignmentError) {
-    const { error: userCleanupError } = await adminClient.auth.admin.deleteUser(invitation.user.id);
-    if (userCleanupError) console.error("Could not remove the invited user after profile assignment failure.");
-    if (createdTenant) {
-      const { error: tenantCleanupError } = await adminClient.from("tenants").delete().eq("id", tenant.id);
-      if (tenantCleanupError) console.error("Could not remove the tenant after profile assignment failure.", tenantCleanupError);
-    }
-    console.error("Could not assign the invited user to the tenant.");
-    return jsonResponse({ error: "O convite não pôde ser associado ao cliente." }, 500);
+    const { error: userCleanupError } = await adminClient.auth.admin.deleteUser(created.user.id);
+    if (userCleanupError) console.error("Could not remove the unassigned administrator.", userCleanupError);
+    console.error("Could not assign the administrator to the tenant.", assignmentError);
+    return jsonResponse({ error: userCleanupError
+      ? "O acesso não foi configurado e a conta não pôde ser removida. Contate o responsável pelo Supabase."
+      : "Não foi possível associar o administrador à empresa." }, 500);
   }
 
-  return jsonResponse({ tenant }, 201);
+  return jsonResponse({ tenant, temporaryPassword }, 201);
 });

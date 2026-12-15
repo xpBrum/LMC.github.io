@@ -11,7 +11,7 @@ O repositório canônico é [`xpBrum/LMC.github.io`](https://github.com/xpBrum/L
 
 ## 1. Preparar o Supabase
 
-1. Crie um projeto Supabase e configure um SMTP para convites por e-mail.
+1. Crie um projeto Supabase. SMTP não é necessário para criar acessos de administrador.
 2. No SQL Editor, execute [`supabase/schema.sql`](supabase/schema.sql).
 3. Em **Authentication → URL Configuration**, configure o Site URL para `https://xpbrum.github.io/LMC.github.io/LMC.html` e adicione às URLs permitidas:
    - `https://xpbrum.github.io/LMC.github.io/LMC.html`
@@ -39,26 +39,26 @@ O repositório canônico é [`xpBrum/LMC.github.io`](https://github.com/xpBrum/L
 
    A atualização só promove a conta se ainda não existir uma superadmin. Se nenhuma linha for retornada, confirme que a conta já existe e que não há outra superadmin.
 
-## 3. Publicar a função de convites
+## 3. Publicar a função de acesso
 
 Com o Supabase CLI instalado e autenticado, vincule o projeto e publique a função:
 
 ```powershell
 supabase login
 supabase link --project-ref SEU_PROJECT_REF
-supabase secrets set APP_URL="https://xpbrum.github.io/LMC.github.io/LMC.html"
 supabase functions deploy create-client
 ```
 
 O Supabase fornece à função `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` no ambiente de execução. Não copie a chave `service_role` para o navegador, para o repositório ou para este arquivo.
 
-Para uma instalação existente, execute novamente `supabase/schema.sql` para adicionar `profiles.home_tenant_id`. Depois de criar um espaço principal em `tenants` e inicializá-lo em `tenant_data`, associe seu ID ao perfil da superadmin em `profiles.home_tenant_id`. Sem essa associação, ela continuará na tela de seleção de empresas.
+Para uma instalação existente, execute novamente `supabase/schema.sql` para adicionar `profiles.home_tenant_id` e `profiles.must_change_password` e atualizar as políticas de acesso. Depois de criar um espaço principal em `tenants` e inicializá-lo em `tenant_data`, associe seu ID ao perfil da superadmin em `profiles.home_tenant_id`. Sem essa associação, ela continuará na tela de seleção de empresas.
 
 ## 4. Uso
 
 - A superadmin entra no seu espaço principal e pode trocar de empresa pela aba **Trocar empresa** ou pelo seletor superior. A troca pede confirmação e aguarda o salvamento pendente.
 - Se a conta não carregar, use **Sair desta sessão e entrar novamente** para encerrar apenas a sessão do navegador atual e tentar outro acesso.
-- Em **Configurações**, a superadmin cria empresas e convida administradores para uma empresa existente. Convites por e-mail dependem de SMTP configurado.
+- Em **Configurações**, a superadmin cria empresas e cria acessos de administrador para uma empresa existente. Ela deve copiar a senha temporária exibida uma única vez e entregá-la por um canal seguro. O administrador troca a senha no primeiro acesso; nenhum e-mail é enviado.
+- Se a resposta da criação falhar ou a senha temporária for perdida, verifique a conta em **Authentication → Users** no Supabase antes de tentar novamente. Uma pessoa com acesso ao painel pode definir uma nova senha temporária; o administrador ainda precisará alterá-la ao entrar.
 - Clientes são cadastros de pessoas atendidas, não contas de acesso. São compartilhados entre os administradores da mesma empresa e cadastrados na aba **Clientes** ou pelo atalho em **Configurações**.
 - Cada administrador acessa apenas os dados e arquivos da própria empresa. As regras RLS e as políticas do Storage aplicam essa separação também no servidor.
 - Imagens e documentos são armazenados no bucket privado `tenant-media`, com limite de 10 MB por arquivo.

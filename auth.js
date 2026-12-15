@@ -80,39 +80,66 @@
     status.insertBefore(alert, status.querySelector("form"));
   }
 
-  function passwordForm(message = "Defina uma senha pessoal para concluir o acesso.") {
+  async function invokeAccessFunction(body) {
+    const { data, error } = await client.functions.invoke("create-client", { body });
+    if (error) {
+      let message = error.message;
+      if (error.context instanceof Response) {
+        const details = await error.context.json();
+        if (details?.error) message = details.error;
+      }
+      throw new Error(message);
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+
+  function passwordForm(message = "Defina uma senha pessoal para concluir o acesso.", mandatory = false) {
     showGate(message, false, `<form id="lmc-set-password">
-      <label for="lmc-new-password">Nova senha (mínimo de 12 caracteres)</label>
-      <input id="lmc-new-password" name="password" type="password" autocomplete="new-password" minlength="12" required>
+      ${mandatory ? `<label for="lmc-current-password">Senha temporária</label>
+      <input id="lmc-current-password" name="currentPassword" type="password" autocomplete="current-password" required>` : ""}
+      <label for="lmc-new-password">Nova senha (de 12 a 72 caracteres)</label>
+      <input id="lmc-new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
       <label for="lmc-confirm-password">Confirme a nova senha</label>
-      <input id="lmc-confirm-password" name="confirmation" type="password" autocomplete="new-password" minlength="12" required>
+      <input id="lmc-confirm-password" name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
       <button class="primary" type="submit">Salvar senha</button>
     </form>`);
     document.getElementById("lmc-set-password").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
+      const currentPassword = mandatory ? form.elements.namedItem("currentPassword").value : "";
       const password = form.elements.namedItem("password").value;
       const confirmation = form.elements.namedItem("confirmation").value;
       if (password !== confirmation) {
-        passwordForm("As senhas não coincidem.");
+        passwordForm("As senhas não coincidem.", mandatory);
         return;
       }
-      if (password.length < 12) {
-        passwordForm("Use uma senha com pelo menos 12 caracteres.");
+      if (password.length < 12 || password.length > 72) {
+        passwordForm("Use uma senha de 12 a 72 caracteres.", mandatory);
         return;
       }
+      if (mandatory && currentPassword === password) {
+        passwordForm("Escolha uma senha diferente da senha temporária.", true);
+        return;
+      }
+      const button = form.querySelector("button");
+      button.disabled = true;
       try {
-        const { error } = await client.auth.updateUser({
-          password,
-          data: { lmc_invite: false },
-        });
-        if (error) throw error;
+        if (mandatory) {
+          await invokeAccessFunction({ action: "change-password", currentPassword, password });
+        } else {
+          const { error } = await client.auth.updateUser({
+            password,
+            data: { lmc_invite: false },
+          });
+          if (error) throw error;
+        }
         recoveryPending = false;
         const { data, error: sessionError } = await client.auth.getSession();
         if (sessionError) throw sessionError;
         await activateSession(data.session);
       } catch (error) {
-        passwordForm(`Não foi possível salvar a senha: ${error.message}`);
+        passwordForm(`Não foi possível salvar a senha: ${error.message}`, mandatory);
       }
     });
   }
@@ -131,14 +158,11 @@
         <button class="primary" type="submit" ${tenantList.length ? "" : "disabled"}>Abrir acesso</button>
       </form>
       <hr>
-      <h2>Criar cliente e convidar administrador</h2>
+      <h2>Criar empresa</h2>
       <form id="lmc-create-tenant">
-        <label for="lmc-tenant-name">Nome do cliente</label>
+        <label for="lmc-tenant-name">Nome da empresa</label>
         <input id="lmc-tenant-name" name="name" maxlength="120" required>
-        <label for="lmc-admin-email">E-mail do administrador</label>
-        <input id="lmc-admin-email" name="email" type="email" autocomplete="email" required>
-        <button class="primary" type="submit">Criar e enviar convite</button>
-        <p class="muted">O convite permite que a pessoa defina a própria senha. O cliente começa com dados vazios.</p>
+        <button class="primary" type="submit">Criar empresa</button>
       </form>
       <button id="lmc-logout" type="button">Sair</button>
     </div>`);
@@ -157,21 +181,9 @@
       const button = form.querySelector("button");
       button.disabled = true;
       const name = form.elements.namedItem("name").value.trim();
-      const email = form.elements.namedItem("email").value.trim();
-      showGate("Criando cliente e enviando o convite…");
+      showGate("Criando empresa…");
       try {
-        const { data, error } = await client.functions.invoke("create-client", {
-          body: { name, email },
-        });
-        if (error) {
-          let message = error.message;
-          if (error.context instanceof Response) {
-            const details = await error.context.json();
-            if (details?.error) message = details.error;
-          }
-          throw new Error(message);
-        }
-        if (data?.error) throw new Error(data.error);
+        const data = await invokeAccessFunction({ name });
         const { data: refreshed, error: tenantsError } = await client
           .from("tenants")
           .select("id, name")
@@ -209,12 +221,16 @@
       try {
         const { data, error } = await client
           .from("profiles")
-          .select("role, tenant_id, home_tenant_id")
+          .select("role, tenant_id, home_tenant_id, must_change_password")
           .eq("id", session.user.id)
           .maybeSingle();
         if (error) throw error;
         if (!data) throw new Error("Perfil não encontrado ou sem permissão de acesso.");
         profile = data;
+        if (profile.must_change_password) {
+          passwordForm("Troque sua senha temporária para acessar a plataforma.", true);
+          return;
+        }
         if (profile.role === "pending") {
           showAccountError("Sua conta foi criada, mas ainda não recebeu um perfil. Solicite a ativação à superadmin.");
           return;
@@ -421,22 +437,22 @@
           <input id="lmc-company-name" name="name" maxlength="120" required>
           <button class="primary" type="submit">Criar empresa</button>
         </form>
-        <h3>Convidar administrador</h3>
-        <form id="lmc-invite-admin">
+        <h3>Criar acesso de administrador</h3>
+        <form id="lmc-create-admin">
           <label for="lmc-company">Empresa</label>
           <select id="lmc-company" name="tenantId" required>${tenantList.map((tenant) =>
             `<option value="${escapeHtml(tenant.id)}" ${tenant.id === tenantId ? "selected" : ""}>${escapeHtml(tenant.name)}</option>`
           ).join("")}</select>
-          <label for="lmc-invite-email">E-mail do administrador</label>
-          <input id="lmc-invite-email" name="email" type="email" required>
-          <button class="primary" type="submit">Enviar convite</button>
-          <p class="muted">O envio de convites requer SMTP configurado no Supabase.</p>
+          <label for="lmc-admin-email">E-mail do administrador</label>
+          <input id="lmc-admin-email" name="email" type="email" required>
+          <button class="primary" type="submit">Criar acesso</button>
+          <p class="muted">Uma senha temporária será exibida uma única vez. Entregue-a por um canal seguro.</p>
         </form>
         <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}`;
     view.prepend(section);
     section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
     if (profile.role !== "superadmin") return;
-    for (const id of ["lmc-create-company", "lmc-invite-admin"]) {
+    for (const id of ["lmc-create-company", "lmc-create-admin"]) {
       section.querySelector(`#${id}`).addEventListener("submit", async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -445,17 +461,9 @@
         const status = section.querySelector("#lmc-settings-message");
         status.textContent = "Processando…";
         const body = Object.fromEntries(new FormData(form));
+        if (id === "lmc-create-admin") body.action = "create-admin";
         try {
-          const { data, error } = await client.functions.invoke("create-client", { body });
-          if (error) {
-            let message = error.message;
-            if (error.context instanceof Response) {
-              const details = await error.context.json();
-              if (details?.error) message = details.error;
-            }
-            throw new Error(message);
-          }
-          if (data?.error) throw new Error(data.error);
+          const data = await invokeAccessFunction(body);
           if (id === "lmc-create-company") {
             const { data: tenants, error: tenantsError } = await client.from("tenants").select("id, name").order("name");
             if (tenantsError) {
@@ -463,15 +471,20 @@
             }
             tenantList = tenants;
             renderAuthBar();
-            settingsMessage = "Empresa criada. Selecione-a para convidar um administrador.";
+            settingsMessage = "Empresa criada. Selecione-a para criar o acesso de um administrador.";
             app.render();
           } else {
             form.reset();
-            settingsMessage = "Convite enviado ao administrador.";
-            status.textContent = settingsMessage;
+            if (typeof data?.temporaryPassword !== "string" || !data.temporaryPassword) {
+              throw new Error("A conta pode ter sido criada, mas a senha temporária não foi recebida. Verifique o acesso antes de tentar novamente.");
+            }
+            settingsMessage = "Acesso criado.";
+            status.textContent = `Acesso criado. Senha temporária (copie agora; não será exibida novamente): ${data.temporaryPassword}`;
           }
         } catch (error) {
-          settingsMessage = `Não foi possível concluir: ${error.message}`;
+          settingsMessage = `Não foi possível concluir: ${error.message}${id === "lmc-create-admin"
+            ? " A conta pode ter sido criada sem que a senha chegasse. Verifique no Supabase antes de tentar novamente."
+            : ""}`;
           status.textContent = settingsMessage;
         } finally {
           button.disabled = false;
