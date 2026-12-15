@@ -38,6 +38,11 @@
     bar.innerHTML = "";
   }
 
+  function showAccountError(message) {
+    showGate(message, true, `<button id="lmc-retry-login" type="button">Sair desta sessão e entrar novamente</button>`);
+    document.getElementById("lmc-retry-login").addEventListener("click", () => signOut(true));
+  }
+
   function loginForm() {
     showGate("", false, `<form id="lmc-login">
       <label for="lmc-email">E-mail</label>
@@ -181,7 +186,7 @@
       }
     });
 
-    document.getElementById("lmc-logout").addEventListener("click", signOut);
+    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
   }
 
   function adminConsoleWithError(message) {
@@ -206,11 +211,12 @@
           .from("profiles")
           .select("role, tenant_id, home_tenant_id")
           .eq("id", session.user.id)
-          .single();
+          .maybeSingle();
         if (error) throw error;
+        if (!data) throw new Error("Perfil não encontrado ou sem permissão de acesso.");
         profile = data;
         if (profile.role === "pending") {
-          showGate("Sua conta foi criada, mas ainda não recebeu um perfil. Solicite a ativação à superadmin.", true);
+          showAccountError("Sua conta foi criada, mas ainda não recebeu um perfil. Solicite a ativação à superadmin.");
           return;
         }
         if (profile.role === "superadmin") {
@@ -236,11 +242,12 @@
           .from("tenants")
           .select("id, name")
           .eq("id", profile.tenant_id)
-          .single();
+          .maybeSingle();
         if (tenantError) throw tenantError;
+        if (!tenant) throw new Error("Empresa não encontrada ou sem permissão de acesso.");
         await openTenant(tenant);
       } catch (error) {
-        showGate(`Não foi possível carregar sua conta: ${error.message}`, true);
+        showAccountError(`Não foi possível carregar sua conta: ${error.message}`);
       }
     })();
     try {
@@ -283,7 +290,7 @@
       if (loadSequence !== tenantLoadSequence) return;
       const message = `Não foi possível abrir a empresa: ${error.message}`;
       if (!tenantId) {
-        showGate(message, true);
+        showAccountError(message);
         return;
       }
       document.body.classList.add("lmc-authenticated");
@@ -380,7 +387,7 @@
     }
     document.getElementById("lmc-change-password").addEventListener("click", () => passwordForm());
     document.getElementById("lmc-settings")?.addEventListener("click", app.openSettings);
-    document.getElementById("lmc-logout").addEventListener("click", signOut);
+    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
   }
 
   function renderCompanies() {
@@ -473,9 +480,9 @@
     }
   }
 
-  async function signOut() {
+  async function signOut(localOnly = false) {
     try {
-      const { error } = await client.auth.signOut();
+      const { error } = await client.auth.signOut(localOnly ? { scope: "local" } : undefined);
       if (error) throw error;
     } catch (error) {
       alert(`Não foi possível encerrar a sessão: ${error.message}`);
@@ -634,7 +641,7 @@
         loginForm();
       }
     } catch (error) {
-      showGate(`Não foi possível iniciar a autenticação: ${error.message}`, true);
+      showAccountError(`Não foi possível iniciar a autenticação: ${error.message}`);
     }
   }
 
