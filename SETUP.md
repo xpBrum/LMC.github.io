@@ -56,7 +56,7 @@ Para uma instalação existente, execute novamente `supabase/schema.sql` para ad
 
 ## 4. Uso
 
-- A superadmin entra no seu espaço principal e pode trocar de empresa pelo seletor superior.
+- A superadmin entra no seu espaço principal e pode trocar de empresa pela aba **Trocar empresa** ou pelo seletor superior. A troca pede confirmação e aguarda o salvamento pendente.
 - Em **Configurações**, a superadmin cria empresas e convida administradores para uma empresa existente. Convites por e-mail dependem de SMTP configurado.
 - Clientes são cadastros de pessoas atendidas, não contas de acesso. São compartilhados entre os administradores da mesma empresa e cadastrados na aba **Clientes** ou pelo atalho em **Configurações**.
 - Cada administrador acessa apenas os dados e arquivos da própria empresa. As regras RLS e as políticas do Storage aplicam essa separação também no servidor.

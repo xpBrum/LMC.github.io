@@ -253,45 +253,75 @@
   async function openTenant(tenant) {
     const loadSequence = ++tenantLoadSequence;
     if (tenantId && tenantId !== tenant.id) {
-      showGate("Salvando alterações antes de trocar de cliente…");
+      showGate("Salvando alterações antes de trocar de empresa…");
       await saveQueue;
       if (saveFailure) {
         document.body.classList.add("lmc-authenticated");
         renderAuthBar();
         app.render();
-        alert(`A troca de cliente foi cancelada porque as alterações não foram salvas: ${saveFailure.message}`);
+        alert(`A troca de empresa foi cancelada porque as alterações não foram salvas: ${saveFailure.message}`);
         return;
       }
     }
     if (loadSequence !== tenantLoadSequence) return;
     showGate("Carregando o espaço de trabalho…");
-    const { data, error } = await client
-      .from("tenant_data")
-      .select("data")
-      .eq("tenant_id", tenant.id)
-      .single();
-    if (error) {
-      showGate(`Não foi possível carregar os dados deste cliente: ${error.message}`, true);
-      return;
-    }
-    if (!data?.data || typeof data.data !== "object") {
-      showGate("Os dados deste cliente não estão inicializados. Contate a superadmin.", true);
-      return;
-    }
+    let data;
+    let files;
     try {
-      const files = await hydrateFiles(data.data, tenant.id);
+      const result = await client
+        .from("tenant_data")
+        .select("data")
+        .eq("tenant_id", tenant.id)
+        .single();
+      if (result.error) throw result.error;
+      data = result.data;
+      if (!data?.data || typeof data.data !== "object") {
+        throw new Error("Os dados desta empresa não estão inicializados.");
+      }
+      files = await hydrateFiles(data.data, tenant.id);
+    } catch (error) {
       if (loadSequence !== tenantLoadSequence) return;
-      tenantId = tenant.id;
-      tenantName = tenant.name;
-      mediaPaths = files.paths;
-      mediaPathsByUrl = files.pathsByUrl;
-      app.setData(data.data);
+      const message = `Não foi possível abrir a empresa: ${error.message}`;
+      if (!tenantId) {
+        showGate(message, true);
+        return;
+      }
       document.body.classList.add("lmc-authenticated");
       renderAuthBar();
       app.render();
-    } catch (mediaError) {
-      showGate(`Não foi possível carregar os arquivos do cliente: ${mediaError.message}`, true);
+      alert(message);
+      return;
     }
+    if (loadSequence !== tenantLoadSequence) return;
+    tenantId = tenant.id;
+    tenantName = tenant.name;
+    mediaPaths = files.paths;
+    mediaPathsByUrl = files.pathsByUrl;
+    app.setData(data.data);
+    document.body.classList.add("lmc-authenticated");
+    renderAuthBar();
+    app.render();
+  }
+
+  function switchTenant(id) {
+    const selected = tenantList.find((tenant) => tenant.id === id);
+    if (!selected || selected.id === tenantId) {
+      const switcher = document.getElementById("lmc-switch-tenant");
+      if (switcher) switcher.value = tenantId;
+      return;
+    }
+    if (document.querySelector("dialog[open]")) {
+      alert("Salve ou feche o formulário aberto antes de trocar de empresa.");
+      const switcher = document.getElementById("lmc-switch-tenant");
+      if (switcher) switcher.value = tenantId;
+      return;
+    }
+    if (!confirm(`Você está saindo de "${tenantName}" e entrando em "${selected.name}". Deseja continuar?`)) {
+      const switcher = document.getElementById("lmc-switch-tenant");
+      if (switcher) switcher.value = tenantId;
+      return;
+    }
+    openTenant(selected);
   }
 
   async function hydrateFiles(state, selectedTenantId) {
@@ -319,6 +349,17 @@
 
   function renderAuthBar() {
     const superadmin = profile.role === "superadmin";
+    let companyTab = document.getElementById("lmc-companies-tab");
+    if (superadmin && !companyTab) {
+      companyTab = document.createElement("button");
+      companyTab.id = "lmc-companies-tab";
+      companyTab.type = "button";
+      companyTab.textContent = "⇄   Trocar empresa";
+      companyTab.addEventListener("click", app.openCompanies);
+      document.getElementById("nav").append(companyTab);
+    } else if (!superadmin && companyTab) {
+      companyTab.remove();
+    }
     const tenantOptions = superadmin
       ? `<select id="lmc-switch-tenant" aria-label="Trocar empresa">${tenantList.map((item) =>
         `<option value="${escapeHtml(item.id)}" ${item.id === tenantId ? "selected" : ""}>${escapeHtml(item.name)}</option>`
@@ -334,13 +375,30 @@
     const switcher = document.getElementById("lmc-switch-tenant");
     if (switcher) {
       switcher.addEventListener("change", () => {
-        const selected = tenantList.find((item) => item.id === switcher.value);
-        if (selected) openTenant(selected);
+        switchTenant(switcher.value);
       });
     }
     document.getElementById("lmc-change-password").addEventListener("click", () => passwordForm());
     document.getElementById("lmc-settings")?.addEventListener("click", app.openSettings);
     document.getElementById("lmc-logout").addEventListener("click", signOut);
+  }
+
+  function renderCompanies() {
+    const view = document.getElementById("view");
+    if (profile.role !== "superadmin") {
+      view.textContent = "A troca de empresa está disponível apenas para a superadmin.";
+      return;
+    }
+    view.innerHTML = `<h2>Trocar empresa</h2>
+      <p class="muted">Empresa atual: <b>${escapeHtml(tenantName)}</b>. Cada empresa possui agenda, clientes e demais dados separados.</p>
+      <div class="grid">${tenantList.map((tenant) => `<div class="panel">
+        <h3>${escapeHtml(tenant.name)}</h3>
+        ${tenant.id === tenantId ? '<p>Empresa atual</p>' :
+          `<button type="button" class="primary" data-tenant-id="${escapeHtml(tenant.id)}">Acessar empresa</button>`}
+      </div>`).join("")}</div>`;
+    view.querySelectorAll("[data-tenant-id]").forEach((button) => {
+      button.addEventListener("click", () => switchTenant(button.dataset.tenantId));
+    });
   }
 
   function renderSettings() {
@@ -428,6 +486,7 @@
     tenantId = undefined;
     tenantName = undefined;
     settingsMessage = "";
+    document.getElementById("lmc-companies-tab")?.remove();
     mediaPaths.clear();
     mediaPathsByUrl.clear();
     loginForm();
@@ -583,5 +642,6 @@
     start: initialize,
     save: saveState,
     renderSettings,
+    renderCompanies,
   };
 })();
