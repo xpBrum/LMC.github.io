@@ -365,6 +365,17 @@
   async function hydrateFiles(state, selectedTenantId) {
     const paths = new Set();
     const pathsByUrl = new Map();
+    if (state.clinic?.logo && state.clinic.logo.startsWith("storage://")) {
+      const path = state.clinic.logo.slice("storage://".length);
+      if (!path.startsWith(`${selectedTenantId}/`)) throw new Error("Arquivo associado a outra empresa.");
+      const { data, error } = await client.storage
+        .from("tenant-media")
+        .createSignedUrl(path, 604800);
+      if (error) throw error;
+      paths.add(path);
+      pathsByUrl.set(data.signedUrl, path);
+      state.clinic.logo = data.signedUrl;
+    }
     for (const collection of ["media", "docs"]) {
       if (!Array.isArray(state[collection])) {
         throw new Error(`Formato de dados inválido (${collection}).`);
@@ -387,6 +398,14 @@
 
   function renderAuthBar() {
     const superadmin = profile.role === "superadmin";
+    const banner = document.getElementById("lmc-company-banner");
+    if (banner) {
+      const logo = app?.getData?.()?.clinic?.logo || "";
+      banner.innerHTML = logo
+        ? `<img src="${logo.replace(/[&"]/g, (char) => char === "&" ? "&amp;" : "&quot;")}" alt="Logo da empresa">`
+        : "";
+      banner.classList.toggle("has-logo", Boolean(logo));
+    }
     let companyTab = document.getElementById("lmc-companies-tab");
     if (superadmin && !companyTab) {
       companyTab = document.createElement("button");
@@ -617,6 +636,38 @@
       const uploadedPaths = [];
       let dataSaved = false;
       try {
+        if (snapshot.clinic?.logo) {
+          const logo = snapshot.clinic.logo;
+          if (logo.startsWith("storage://")) {
+            const path = logo.slice("storage://".length);
+            if (!path.startsWith(`${targetTenantId}/`)) throw new Error("Arquivo associado a outra empresa.");
+            newPaths.add(path);
+          } else {
+            const knownPath = priorPathsByUrl.get(logo);
+            if (knownPath) {
+              newPaths.add(knownPath);
+              snapshot.clinic.logo = `storage://${knownPath}`;
+            } else {
+              const match = logo.match(/^data:([^;,]+);base64,([\s\S]+)$/);
+              if (match) {
+                if (match[2].length > 14000000) throw new Error("A logo deve ter no máximo 10 MB.");
+                const bytes = Uint8Array.from(atob(match[2]), (char) => char.charCodeAt(0));
+                if (bytes.byteLength > 10485760) throw new Error("A logo deve ter no máximo 10 MB.");
+                const path = `${targetTenantId}/${crypto.randomUUID()}`;
+                const { error: uploadError } = await client.storage
+                  .from("tenant-media")
+                  .upload(path, new Blob([bytes], { type: match[1] }), {
+                    contentType: match[1],
+                    upsert: false,
+                  });
+                if (uploadError) throw uploadError;
+                uploadedPaths.push(path);
+                newPaths.add(path);
+                snapshot.clinic.logo = `storage://${path}`;
+              }
+            }
+          }
+        }
         for (const collection of ["media", "docs"]) {
           for (const item of snapshot[collection] || []) {
             if (typeof item.data !== "string") continue;
@@ -671,6 +722,15 @@
         }
 
         const newPathsByUrl = new Map();
+        if (snapshot.clinic?.logo?.startsWith("storage://")) {
+          const path = snapshot.clinic.logo.slice("storage://".length);
+          const { data: signed, error: signError } = await client.storage
+            .from("tenant-media")
+            .createSignedUrl(path, 604800);
+          if (signError) throw signError;
+          state.clinic.logo = signed.signedUrl;
+          newPathsByUrl.set(signed.signedUrl, path);
+        }
         for (const collection of ["media", "docs"]) {
           for (let index = 0; index < (state[collection] || []).length; index += 1) {
             const item = state[collection][index];
@@ -690,6 +750,7 @@
           mediaPathsByUrl = newPathsByUrl;
         }
         saveFailure = undefined;
+        renderAuthBar();
         app.render();
       } catch (error) {
         saveFailure = error;
@@ -753,5 +814,6 @@
     save: saveState,
     renderSettings,
     renderCompanies,
+    isSuperadmin: () => profile?.role === "superadmin",
   };
 })();

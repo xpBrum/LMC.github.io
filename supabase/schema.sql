@@ -52,7 +52,8 @@ create table if not exists public.tenant_data (
       "cnpj": "",
       "address": "",
       "phone": "",
-      "email": ""
+      "email": "",
+      "logo": ""
     },
     "hours": {
       "0": "",
