@@ -24,8 +24,12 @@ function loadApp() {
       return elements.get(id);
     },
   };
-  const window = { LMCAuth: { start() {}, isSuperadmin: () => true } };
-  const context = vm.createContext({ document, window, crypto: {}, console, alert() {} });
+  const window = { LMCAuth: { start() {}, save() {}, isSuperadmin: () => true } };
+  class FormData {
+    constructor(form) { this.values = form.values; }
+    [Symbol.iterator]() { return Object.entries(this.values)[Symbol.iterator](); }
+  }
+  const context = vm.createContext({ document, window, FormData, crypto: {}, console, alert() {} });
   for (const script of scripts) vm.runInContext(script, context);
   return { context, elements };
 }
@@ -56,4 +60,31 @@ test("calendário navega por mês e modal tem botão de fechar", () => {
   assert.match(elements.get("modal").innerHTML, /aria-label="Fechar"/);
   vm.runInContext("closeM()", context);
   assert.equal(elements.get("dlg").open, false);
+});
+
+test("cadastro de cliente salva os novos campos e permite editar registros antigos", async () => {
+  const { context, elements } = loadApp();
+  vm.runInContext("D.clients.push({name:'Cliente existente',phone:'123'}); edit('clients', 0)", context);
+  const modal = elements.get("modal");
+  assert.match(modal.innerHTML, /name="birthDate" type="date"/);
+  assert.match(modal.innerHTML, /name="cpf" type="text"/);
+  assert.match(modal.innerHTML, /name="occupation" type="text"/);
+  assert.match(modal.innerHTML, /name="email" type="email"/);
+  const form = elements.get("form");
+  form.values = {
+    name: "Cliente existente",
+    phone: "123",
+    birthDate: "1990-05-10",
+    cpf: "123.456.789-09",
+    occupation: "Professora",
+    email: "cliente@example.com",
+  };
+  await form.onsubmit({ preventDefault() {}, target: form });
+  assert.equal(vm.runInContext("D.clients[0].birthDate", context), "1990-05-10");
+  assert.equal(vm.runInContext("D.clients[0].cpf", context), "123.456.789-09");
+  assert.equal(vm.runInContext("D.clients[0].occupation", context), "Professora");
+  assert.equal(vm.runInContext("D.clients[0].email", context), "cliente@example.com");
+  vm.runInContext("edit('clients', 0)", context);
+  assert.match(modal.innerHTML, /value="1990-05-10"/);
+  assert.match(modal.innerHTML, /value="cliente@example.com"/);
 });
