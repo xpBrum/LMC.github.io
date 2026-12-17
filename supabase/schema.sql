@@ -5,6 +5,9 @@ create table if not exists public.tenants (
   created_at timestamptz not null default now()
 );
 
+alter table public.tenants
+  add column if not exists active boolean not null default true;
+
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   role text not null default 'pending'
