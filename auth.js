@@ -468,6 +468,8 @@
       <p>Clientes são compartilhados entre os administradores desta empresa e não possuem login.</p>
       <button id="lmc-add-customer" type="button">Cadastrar cliente nesta empresa</button>
       ${profile.role === "superadmin" ? `<h3>Empresas</h3>
+        <p>Para alterar a logo da empresa atual, abra as informações da empresa.</p>
+        <button id="lmc-company-logo" type="button">Alterar logo da empresa atual</button>
         <form id="lmc-create-company">
           <label for="lmc-company-name">Nome da empresa</label>
           <input id="lmc-company-name" name="name" maxlength="120" required>
@@ -491,6 +493,7 @@
     view.prepend(section);
     section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
     if (profile.role !== "superadmin") return;
+    section.querySelector("#lmc-company-logo").addEventListener("click", app.openCompanyInfo);
     for (const id of ["lmc-create-company", "lmc-create-admin"]) {
       section.querySelector(`#${id}`).addEventListener("submit", async (event) => {
         event.preventDefault();

@@ -58,6 +58,8 @@ Para uma instalação existente, execute novamente `supabase/schema.sql` para ad
 - A superadmin entra no seu espaço principal e pode trocar de empresa pela aba **Trocar empresa** ou pelo seletor superior. A troca pede confirmação e aguarda o salvamento pendente.
 - Se a conta não carregar, use **Sair desta sessão e entrar novamente** para encerrar apenas a sessão do navegador atual e tentar outro acesso.
 - Em **Configurações**, a superadmin cria empresas e cria acessos de administrador para uma empresa existente. Ela deve copiar a senha temporária exibida uma única vez e entregá-la por um canal seguro. O administrador troca a senha no primeiro acesso; nenhum e-mail é enviado.
+- Em **Configurações → Alterar logo da empresa atual**, a superadmin pode adicionar ou remover a imagem exibida no topo do espaço da empresa.
+- Na **Agenda**, selecione um dia para consultar seus agendamentos e intervalos livres. Em **Disponibilidade semanal**, informe intervalos como `08:30 - 12:00, 13:30 - 18:30`.
 - Em **Configurações**, a superadmin também pode desativar ou excluir permanentemente uma empresa e seus administradores. Desativar mantém todos os dados e permite reativar depois. Excluir permanentemente remove os dados da empresa, os arquivos, os perfis e as contas de acesso associadas.
 - Se a resposta da criação falhar ou a senha temporária for perdida, verifique a conta em **Authentication → Users** no Supabase antes de tentar novamente. Uma pessoa com acesso ao painel pode definir uma nova senha temporária; o administrador ainda precisará alterá-la ao entrar.
 - Clientes são cadastros de pessoas atendidas, não contas de acesso. São compartilhados entre os administradores da mesma empresa e cadastrados na aba **Clientes** ou pelo atalho em **Configurações**.
