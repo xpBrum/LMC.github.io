@@ -333,6 +333,7 @@
     document.body.classList.add("lmc-authenticated");
     renderAuthBar();
     app.render();
+    window.LMCNotifications.start(client, session.user.id);
   }
 
   function switchTenant(id) {
@@ -398,13 +399,13 @@
 
   function renderAuthBar() {
     const superadmin = profile.role === "superadmin";
-    const banner = document.getElementById("lmc-company-banner");
-    if (banner) {
+    const avatar = document.getElementById("lmc-company-avatar");
+    if (avatar) {
       const logo = app?.getData?.()?.clinic?.logo || "";
-      banner.innerHTML = logo
-        ? `<img src="${logo.replace(/[&"]/g, (char) => char === "&" ? "&amp;" : "&quot;")}" alt="Logo da empresa">`
+      avatar.innerHTML = logo
+        ? `<img src="${escapeHtml(logo)}" alt="Foto da empresa ${escapeHtml(tenantName)}">`
         : "";
-      banner.classList.toggle("has-logo", Boolean(logo));
+      avatar.hidden = !logo;
     }
     let companyTab = document.getElementById("lmc-companies-tab");
     if (superadmin && !companyTab) {
@@ -618,6 +619,7 @@
     tenantId = undefined;
     tenantName = undefined;
     settingsMessage = "";
+    window.LMCNotifications.stop();
     document.getElementById("lmc-companies-tab")?.remove();
     mediaPaths.clear();
     mediaPathsByUrl.clear();
@@ -630,10 +632,10 @@
       return;
     }
     const targetTenantId = tenantId;
+    const snapshot = JSON.parse(JSON.stringify(state));
     saveQueue = saveQueue.then(async () => {
       const priorPaths = new Set(mediaPaths);
       const priorPathsByUrl = new Map(mediaPathsByUrl);
-      const snapshot = JSON.parse(JSON.stringify(state));
       const oldPaths = priorPaths;
       const newPaths = new Set();
       const uploadedPaths = [];
@@ -715,6 +717,7 @@
         );
         if (error) throw error;
         dataSaved = true;
+        window.LMCNotifications.refresh();
 
         const removedPaths = [...oldPaths].filter((path) => !newPaths.has(path));
         if (removedPaths.length) {

@@ -87,7 +87,60 @@ a { color: #625e70; }
 .lmc-auth-card h1 { font-size: 30px; }
 .lmc-auth-message { background: #e8e5ed; color: var(--ink); }
 
+.lmc-top-actions { display: flex; align-items: center; gap: 12px; }
+.lmc-company-avatar img {
+  display: block;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  object-fit: cover;
+  background: #fff;
+}
+.lmc-notifications { position: relative; }
+.lmc-bell { position: relative; display: flex; align-items: center; padding: 9px; }
+.lmc-notification-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 20px;
+  padding: 1px 4px;
+  border-radius: 10px;
+  background: #8b302b;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+.lmc-notification-panel {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(360px, calc(100vw - 36px));
+  max-height: 70vh;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.lmc-notification-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.lmc-notification-panel h2 { margin: 0; font-size: 20px; }
+.lmc-notification-panel ul { margin: 0; padding: 0; list-style: none; }
+.lmc-notification-panel li { border-bottom: 1px solid var(--line); }
+.lmc-notification-item {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  border: 0;
+  text-align: left;
+}
+.lmc-notification-item.unread { background: #e8e5ed; }
+.lmc-notification-detail { margin: 8px 12px; font-size: 14px; }
+
 @media (max-width: 800px) {
   h1 { font-size: 28px; }
   .hero { padding: 24px; }
+  .lmc-notification-panel { position: fixed; top: 15vh; right: 18px; left: 18px; width: auto; }
 }
