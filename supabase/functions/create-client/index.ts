@@ -120,6 +120,155 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Apenas a superadmin pode gerenciar empresas e administradores." }, 403);
   }
 
+  if ("action" in body && body.action === "list-management") {
+    const { data: tenants, error: tenantError } = await adminClient
+      .from("tenants")
+      .select("id, name, active")
+      .order("name");
+    if (tenantError) {
+      console.error("Could not list tenants.", tenantError);
+      return jsonResponse({ error: "Não foi possível listar as empresas." }, 500);
+    }
+    const { data: profiles, error: profilesError } = await adminClient
+      .from("profiles")
+      .select("id, tenant_id, active, must_change_password")
+      .eq("role", "admin");
+    if (profilesError) {
+      console.error("Could not list administrators.", profilesError);
+      return jsonResponse({ error: "Não foi possível listar os administradores." }, 500);
+    }
+    const { data: usersResult, error: usersError } = await adminClient.auth.admin.listUsers({
+      page: 1,
+      perPage: 1000,
+    });
+    if (usersError) {
+      console.error("Could not list administrator emails.", usersError);
+      return jsonResponse({ error: "Não foi possível consultar os e-mails dos administradores." }, 500);
+    }
+    const emails = new Map((usersResult?.users ?? []).map((user) => [user.id, user.email ?? ""]));
+    const tenantNames = new Map((tenants ?? []).map((tenant) => [tenant.id, tenant.name]));
+    return jsonResponse({
+      tenants: tenants ?? [],
+      admins: (profiles ?? []).map((profile) => ({
+        id: profile.id,
+        email: emails.get(profile.id) ?? "",
+        tenantId: profile.tenant_id,
+        tenantName: tenantNames.get(profile.tenant_id) ?? "",
+        active: profile.active,
+        mustChangePassword: profile.must_change_password,
+      })),
+    });
+  }
+
+  if ("action" in body && body.action === "set-tenant-active") {
+    const tenantId = "tenantId" in body && typeof body.tenantId === "string" ? body.tenantId : "";
+    const active = "active" in body && typeof body.active === "boolean" ? body.active : null;
+    if (!tenantId || active === null) {
+      return jsonResponse({ error: "Informe a empresa e o novo estado." }, 400);
+    }
+    const { error: updateError } = await adminClient
+      .from("tenants")
+      .update({ active })
+      .eq("id", tenantId);
+    if (updateError) {
+      console.error("Could not change tenant status.", updateError);
+      return jsonResponse({ error: "Não foi possível alterar o estado da empresa." }, 500);
+    }
+    return jsonResponse({ success: true });
+  }
+
+  if ("action" in body && body.action === "delete-tenant") {
+    const tenantId = "tenantId" in body && typeof body.tenantId === "string" ? body.tenantId : "";
+    if (!tenantId) return jsonResponse({ error: "Empresa inválida." }, 400);
+    const { data: profiles, error: profilesError } = await adminClient
+      .from("profiles")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("role", "admin");
+    if (profilesError) {
+      console.error("Could not find tenant administrators.", profilesError);
+      return jsonResponse({ error: "Não foi possível localizar os acessos da empresa." }, 500);
+    }
+
+    const { data: files, error: storageListError } = await adminClient.storage
+      .from("tenant-media")
+      .list(tenantId, { limit: 1000 });
+    if (storageListError) {
+      console.error("Could not list tenant media.", storageListError);
+      return jsonResponse({ error: "Não foi possível consultar os arquivos da empresa." }, 500);
+    }
+    if (files?.length) {
+      const { error: storageError } = await adminClient.storage
+        .from("tenant-media")
+        .remove(files.map((file) => `${tenantId}/${file.name}`));
+      if (storageError) {
+        console.error("Could not remove tenant media.", storageError);
+        return jsonResponse({ error: "Não foi possível excluir os arquivos da empresa." }, 500);
+      }
+    }
+
+    const { error: deleteTenantError } = await adminClient
+      .from("tenants")
+      .delete()
+      .eq("id", tenantId);
+    if (deleteTenantError) {
+      console.error("Could not permanently delete tenant.", deleteTenantError);
+      return jsonResponse({ error: "Não foi possível excluir permanentemente a empresa." }, 500);
+    }
+    const userDeleteErrors: string[] = [];
+    for (const profile of profiles ?? []) {
+      const { error: deleteUserError } = await adminClient.auth.admin.deleteUser(profile.id);
+      if (deleteUserError) {
+        console.error("Could not delete tenant administrator.", profile.id, deleteUserError);
+        userDeleteErrors.push(profile.id);
+      }
+    }
+    if (userDeleteErrors.length) {
+      return jsonResponse({ error: "A empresa foi excluída, mas uma ou mais contas de administrador não puderam ser removidas." }, 500);
+    }
+    return jsonResponse({ success: true });
+  }
+
+  if ("action" in body && body.action === "set-admin-active") {
+    const adminId = "adminId" in body && typeof body.adminId === "string" ? body.adminId : "";
+    const active = "active" in body && typeof body.active === "boolean" ? body.active : null;
+    if (!adminId || active === null) {
+      return jsonResponse({ error: "Informe o administrador e o novo estado." }, 400);
+    }
+    const { error: updateError } = await adminClient
+      .from("profiles")
+      .update({ active })
+      .eq("id", adminId)
+      .eq("role", "admin");
+    if (updateError) {
+      console.error("Could not change administrator status.", updateError);
+      return jsonResponse({ error: "Não foi possível alterar o acesso do administrador." }, 500);
+    }
+    return jsonResponse({ success: true });
+  }
+
+  if ("action" in body && body.action === "delete-admin") {
+    const adminId = "adminId" in body && typeof body.adminId === "string" ? body.adminId : "";
+    if (!adminId) return jsonResponse({ error: "Administrador inválido." }, 400);
+    const { data: profile, error: profileError } = await adminClient
+      .from("profiles")
+      .select("id")
+      .eq("id", adminId)
+      .eq("role", "admin")
+      .maybeSingle();
+    if (profileError) {
+      console.error("Could not find administrator.", profileError);
+      return jsonResponse({ error: "Não foi possível consultar o administrador." }, 500);
+    }
+    if (!profile) return jsonResponse({ error: "Administrador não encontrado." }, 404);
+    const { error: deleteUserError } = await adminClient.auth.admin.deleteUser(adminId);
+    if (deleteUserError) {
+      console.error("Could not permanently delete administrator.", deleteUserError);
+      return jsonResponse({ error: "Não foi possível excluir o administrador." }, 500);
+    }
+    return jsonResponse({ success: true });
+  }
+
   const name = "name" in body && typeof body.name === "string" ? body.name.trim() : "";
   const tenantId = "tenantId" in body && typeof body.tenantId === "string" ? body.tenantId : "";
   const email = "email" in body && typeof body.email === "string"
@@ -183,6 +332,7 @@ Deno.serve(async (request) => {
     role: "admin",
     tenant_id: tenant.id,
     must_change_password: true,
+    active: true,
   });
 
   if (assignmentError) {

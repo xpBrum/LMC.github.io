@@ -1,8 +1,12 @@
 create table if not exists public.tenants (
   id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(btrim(name)) between 1 and 120),
+  active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+alter table public.tenants
+  add column if not exists active boolean not null default true;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -22,6 +26,9 @@ alter table public.profiles
 
 alter table public.profiles
   add column if not exists must_change_password boolean not null default false;
+
+alter table public.profiles
+  add column if not exists active boolean not null default true;
 
 create table if not exists public.tenant_data (
   tenant_id uuid primary key references public.tenants (id) on delete cascade,
@@ -45,7 +52,8 @@ create table if not exists public.tenant_data (
       "cnpj": "",
       "address": "",
       "phone": "",
-      "email": ""
+      "email": "",
+      "logo": ""
     },
     "hours": {
       "0": "",
@@ -105,7 +113,14 @@ as $$
   from public.profiles
   where id = (select auth.uid())
     and role = 'admin'
-    and not must_change_password;
+    and active
+    and not must_change_password
+    and exists (
+      select 1
+      from public.tenants
+      where public.tenants.id = profiles.tenant_id
+        and public.tenants.active
+    );
 $$;
 
 revoke all on function public.create_pending_profile() from public, anon, authenticated;

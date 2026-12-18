@@ -146,7 +146,7 @@
   }
 
   function adminConsole() {
-    const options = tenantList.map((tenant) =>
+    const options = tenantList.filter((tenant) => tenant.active !== false).map((tenant) =>
       `<option value="${escapeHtml(tenant.id)}">${escapeHtml(tenant.name)}</option>`
     ).join("");
     showGate("", false, `<div class="lmc-admin-console">
@@ -187,7 +187,7 @@
         const data = await invokeAccessFunction({ name });
         const { data: refreshed, error: tenantsError } = await client
           .from("tenants")
-          .select("id, name")
+          .select("id, name, active")
           .order("name");
         if (tenantsError) throw tenantsError;
         tenantList = refreshed;
@@ -222,7 +222,7 @@
       try {
         const { data, error } = await client
           .from("profiles")
-          .select("role, tenant_id, home_tenant_id, must_change_password")
+          .select("role, tenant_id, home_tenant_id, must_change_password, active")
           .eq("id", session.user.id)
           .maybeSingle();
         if (error) throw error;
@@ -232,6 +232,10 @@
           passwordForm("Troque sua senha temporária para acessar a plataforma.", true);
           return;
         }
+        if (profile.role === "admin" && !profile.active) {
+          showAccountError("Seu acesso de administrador está desativado. Solicite a reativação à superadmin.");
+          return;
+        }
         if (profile.role === "pending") {
           showAccountError("Sua conta foi criada, mas ainda não recebeu um perfil. Solicite a ativação à superadmin.");
           return;
@@ -239,7 +243,7 @@
         if (profile.role === "superadmin") {
           const { data: tenants, error: tenantError } = await client
             .from("tenants")
-            .select("id, name")
+            .select("id, name, active")
             .order("name");
           if (tenantError) throw tenantError;
           tenantList = tenants;
@@ -257,11 +261,12 @@
         }
         const { data: tenant, error: tenantError } = await client
           .from("tenants")
-          .select("id, name")
+          .select("id, name, active")
           .eq("id", profile.tenant_id)
           .maybeSingle();
         if (tenantError) throw tenantError;
         if (!tenant) throw new Error("Empresa não encontrada ou sem permissão de acesso.");
+        if (!tenant.active) throw new Error("Esta empresa está desativada. Solicite a reativação à superadmin.");
         await openTenant(tenant);
       } catch (error) {
         showAccountError(`Não foi possível carregar sua conta: ${error.message}`);
@@ -276,6 +281,10 @@
 
   async function openTenant(tenant) {
     const loadSequence = ++tenantLoadSequence;
+    if (tenant.active === false) {
+      showAccountError("Esta empresa está desativada. Solicite a reativação à superadmin.");
+      return;
+    }
     if (tenantId && tenantId !== tenant.id) {
       showGate("Salvando alterações antes de trocar de empresa…");
       await saveQueue;
@@ -334,6 +343,12 @@
       if (switcher) switcher.value = tenantId;
       return;
     }
+    if (!selected.active) {
+      alert("Esta empresa está desativada.");
+      const switcher = document.getElementById("lmc-switch-tenant");
+      if (switcher) switcher.value = tenantId;
+      return;
+    }
     if (document.querySelector("dialog[open]")) {
       alert("Salve ou feche o formulário aberto antes de trocar de empresa.");
       const switcher = document.getElementById("lmc-switch-tenant");
@@ -351,6 +366,17 @@
   async function hydrateFiles(state, selectedTenantId) {
     const paths = new Set();
     const pathsByUrl = new Map();
+    if (state.clinic?.logo && state.clinic.logo.startsWith("storage://")) {
+      const path = state.clinic.logo.slice("storage://".length);
+      if (!path.startsWith(`${selectedTenantId}/`)) throw new Error("Arquivo associado a outra empresa.");
+      const { data, error } = await client.storage
+        .from("tenant-media")
+        .createSignedUrl(path, 604800);
+      if (error) throw error;
+      paths.add(path);
+      pathsByUrl.set(data.signedUrl, path);
+      state.clinic.logo = data.signedUrl;
+    }
     for (const collection of ["media", "docs"]) {
       if (!Array.isArray(state[collection])) {
         throw new Error(`Formato de dados inválido (${collection}).`);
@@ -373,6 +399,14 @@
 
   function renderAuthBar() {
     const superadmin = profile.role === "superadmin";
+    const banner = document.getElementById("lmc-company-banner");
+    if (banner) {
+      const logo = app?.getData?.()?.clinic?.logo || "";
+      banner.innerHTML = logo
+        ? `<img src="${logo.replace(/[&"]/g, (char) => char === "&" ? "&amp;" : "&quot;")}" alt="Logo da empresa">`
+        : "";
+      banner.classList.toggle("has-logo", Boolean(logo));
+    }
     let companyTab = document.getElementById("lmc-companies-tab");
     if (superadmin && !companyTab) {
       companyTab = document.createElement("button");
@@ -386,7 +420,7 @@
     }
     const tenantOptions = superadmin
       ? `<select id="lmc-switch-tenant" aria-label="Trocar empresa">${tenantList.map((item) =>
-        `<option value="${escapeHtml(item.id)}" ${item.id === tenantId ? "selected" : ""}>${escapeHtml(item.name)}</option>`
+        `<option value="${escapeHtml(item.id)}" ${item.id === tenantId ? "selected" : ""} ${item.active === false ? "disabled" : ""}>${escapeHtml(item.name)}${item.active === false ? " (desativada)" : ""}</option>`
       ).join("")}</select>`
       : "";
     bar.innerHTML = `<div class="lmc-auth-bar">
@@ -417,7 +451,9 @@
       <p class="muted">Empresa atual: <b>${escapeHtml(tenantName)}</b>. Cada empresa possui agenda, clientes e demais dados separados.</p>
       <div class="grid">${tenantList.map((tenant) => `<div class="panel">
         <h3>${escapeHtml(tenant.name)}</h3>
+        ${tenant.active === false ? "<p class=\"muted\">Empresa desativada</p>" : ""}
         ${tenant.id === tenantId ? '<p>Empresa atual</p>' :
+          tenant.active === false ? "" :
           `<button type="button" class="primary" data-tenant-id="${escapeHtml(tenant.id)}">Acessar empresa</button>`}
       </div>`).join("")}</div>`;
     view.querySelectorAll("[data-tenant-id]").forEach((button) => {
@@ -433,6 +469,8 @@
       <p>Clientes são compartilhados entre os administradores desta empresa e não possuem login.</p>
       <button id="lmc-add-customer" type="button">Cadastrar cliente nesta empresa</button>
       ${profile.role === "superadmin" ? `<h3>Empresas</h3>
+        <p>Para alterar a logo da empresa atual, abra as informações da empresa.</p>
+        <button id="lmc-company-logo" type="button">Alterar logo da empresa atual</button>
         <form id="lmc-create-company">
           <label for="lmc-company-name">Nome da empresa</label>
           <input id="lmc-company-name" name="name" maxlength="120" required>
@@ -441,7 +479,7 @@
         <h3>Criar acesso de administrador</h3>
         <form id="lmc-create-admin">
           <label for="lmc-company">Empresa</label>
-          <select id="lmc-company" name="tenantId" required>${tenantList.map((tenant) =>
+          <select id="lmc-company" name="tenantId" required>${tenantList.filter((tenant) => tenant.active !== false).map((tenant) =>
             `<option value="${escapeHtml(tenant.id)}" ${tenant.id === tenantId ? "selected" : ""}>${escapeHtml(tenant.name)}</option>`
           ).join("")}</select>
           <label for="lmc-admin-email">E-mail do administrador</label>
@@ -449,10 +487,14 @@
           <button class="primary" type="submit">Criar acesso</button>
           <p class="muted">Uma senha temporária será exibida uma única vez. Entregue-a por um canal seguro.</p>
         </form>
+        <h3>Empresas e administradores</h3>
+        <p class="muted">Desativar mantém todos os dados e acessos associados. Excluir permanentemente remove dados e contas.</p>
+        <div id="lmc-management-list">Carregando…</div>
         <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}`;
     view.prepend(section);
     section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
     if (profile.role !== "superadmin") return;
+    section.querySelector("#lmc-company-logo").addEventListener("click", app.openCompanyInfo);
     for (const id of ["lmc-create-company", "lmc-create-admin"]) {
       section.querySelector(`#${id}`).addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -466,7 +508,7 @@
         try {
           const data = await invokeAccessFunction(body);
           if (id === "lmc-create-company") {
-            const { data: tenants, error: tenantsError } = await client.from("tenants").select("id, name").order("name");
+            const { data: tenants, error: tenantsError } = await client.from("tenants").select("id, name, active").order("name");
             if (tenantsError) {
               throw new Error(`Empresa criada, mas a lista não foi atualizada: ${tenantsError.message}`);
             }
@@ -491,6 +533,76 @@
           button.disabled = false;
         }
       });
+    }
+    if (profile.role === "superadmin") loadManagementSettings(section);
+  }
+
+  async function refreshTenantList() {
+    const { data, error } = await client
+      .from("tenants")
+      .select("id, name, active")
+      .order("name");
+    if (error) throw error;
+    tenantList = data ?? [];
+  }
+
+  async function loadManagementSettings(section) {
+    const container = section.querySelector("#lmc-management-list");
+    const status = section.querySelector("#lmc-settings-message");
+    if (!container) return;
+    try {
+      const data = await invokeAccessFunction({ action: "list-management" });
+      await refreshTenantList();
+      renderAuthBar();
+      container.innerHTML = (data.tenants ?? []).map((tenant) => {
+        const admins = (data.admins ?? []).filter((admin) => admin.tenantId === tenant.id);
+        return `<div class="panel">
+          <h4>${escapeHtml(tenant.name)} — ${tenant.active ? "Ativa" : "Desativada"}</h4>
+          <div class="row">
+            <button type="button" data-action="set-tenant-active" data-tenant-id="${escapeHtml(tenant.id)}" data-active="${tenant.active ? "false" : "true"}">
+              ${tenant.active ? "Desativar empresa" : "Ativar empresa"}
+            </button>
+            <button type="button" class="danger" data-action="delete-tenant" data-tenant-id="${escapeHtml(tenant.id)}">Excluir empresa permanentemente</button>
+          </div>
+          ${admins.length ? admins.map((admin) => `<div class="row" style="margin-top:12px">
+            <span>${escapeHtml(admin.email || "E-mail não disponível")} — ${admin.active ? "Ativo" : "Desativado"}</span>
+            <button type="button" data-action="set-admin-active" data-admin-id="${escapeHtml(admin.id)}" data-active="${admin.active ? "false" : "true"}">
+              ${admin.active ? "Desativar administrador" : "Ativar administrador"}
+            </button>
+            <button type="button" class="danger" data-action="delete-admin" data-admin-id="${escapeHtml(admin.id)}">Excluir administrador</button>
+          </div>`).join("") : '<p class="muted">Nenhum administrador cadastrado.</p>'}
+        </div>`;
+      }).join("") || '<p class="muted">Nenhuma empresa cadastrada.</p>';
+
+      container.querySelectorAll("[data-action]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const action = button.dataset.action;
+          const isDelete = action === "delete-tenant" || action === "delete-admin";
+          if (isDelete && !confirm(action === "delete-tenant"
+            ? "Excluir permanentemente esta empresa, todos os seus dados e acessos?"
+            : "Excluir permanentemente este administrador e seu acesso?")) return;
+          button.disabled = true;
+          status.textContent = "Processando…";
+          try {
+            const body = { action };
+            if (button.dataset.tenantId) body.tenantId = button.dataset.tenantId;
+            if (button.dataset.adminId) body.adminId = button.dataset.adminId;
+            if (button.dataset.active !== undefined) body.active = button.dataset.active === "true";
+            await invokeAccessFunction(body);
+            await refreshTenantList();
+            settingsMessage = isDelete ? "Exclusão concluída." : "Estado atualizado.";
+            status.textContent = settingsMessage;
+            renderAuthBar();
+            app.render();
+          } catch (error) {
+            settingsMessage = `Não foi possível concluir: ${error.message}`;
+            status.textContent = settingsMessage;
+            button.disabled = false;
+          }
+        });
+      });
+    } catch (error) {
+      container.textContent = `Não foi possível carregar empresas e administradores: ${error.message}`;
     }
   }
 
@@ -528,6 +640,38 @@
       const uploadedPaths = [];
       let dataSaved = false;
       try {
+        if (snapshot.clinic?.logo) {
+          const logo = snapshot.clinic.logo;
+          if (logo.startsWith("storage://")) {
+            const path = logo.slice("storage://".length);
+            if (!path.startsWith(`${targetTenantId}/`)) throw new Error("Arquivo associado a outra empresa.");
+            newPaths.add(path);
+          } else {
+            const knownPath = priorPathsByUrl.get(logo);
+            if (knownPath) {
+              newPaths.add(knownPath);
+              snapshot.clinic.logo = `storage://${knownPath}`;
+            } else {
+              const match = logo.match(/^data:([^;,]+);base64,([\s\S]+)$/);
+              if (match) {
+                if (match[2].length > 14000000) throw new Error("A logo deve ter no máximo 10 MB.");
+                const bytes = Uint8Array.from(atob(match[2]), (char) => char.charCodeAt(0));
+                if (bytes.byteLength > 10485760) throw new Error("A logo deve ter no máximo 10 MB.");
+                const path = `${targetTenantId}/${crypto.randomUUID()}`;
+                const { error: uploadError } = await client.storage
+                  .from("tenant-media")
+                  .upload(path, new Blob([bytes], { type: match[1] }), {
+                    contentType: match[1],
+                    upsert: false,
+                  });
+                if (uploadError) throw uploadError;
+                uploadedPaths.push(path);
+                newPaths.add(path);
+                snapshot.clinic.logo = `storage://${path}`;
+              }
+            }
+          }
+        }
         for (const collection of ["media", "docs"]) {
           for (const item of snapshot[collection] || []) {
             if (typeof item.data !== "string") continue;
@@ -582,6 +726,15 @@
         }
 
         const newPathsByUrl = new Map();
+        if (snapshot.clinic?.logo?.startsWith("storage://")) {
+          const path = snapshot.clinic.logo.slice("storage://".length);
+          const { data: signed, error: signError } = await client.storage
+            .from("tenant-media")
+            .createSignedUrl(path, 604800);
+          if (signError) throw signError;
+          state.clinic.logo = signed.signedUrl;
+          newPathsByUrl.set(signed.signedUrl, path);
+        }
         for (const collection of ["media", "docs"]) {
           for (let index = 0; index < (state[collection] || []).length; index += 1) {
             const item = state[collection][index];
@@ -601,6 +754,7 @@
           mediaPathsByUrl = newPathsByUrl;
         }
         saveFailure = undefined;
+        renderAuthBar();
         app.render();
       } catch (error) {
         saveFailure = error;
@@ -664,5 +818,6 @@
     save: saveState,
     renderSettings,
     renderCompanies,
+    isSuperadmin: () => profile?.role === "superadmin",
   };
 })();
