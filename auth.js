@@ -29,6 +29,7 @@
   function showGate(message = "", isError = false, content = "") {
     document.body.classList.remove("lmc-authenticated");
     gate.innerHTML = `<section class="lmc-auth-card">
+      <img class="lmc-auth-logo" src="lmc-marca.svg" alt="LMC">
       <div class="eyebrow">Central de gestão</div>
       <h1>Acesso à LMC</h1>
       <p class="muted">Entre com o e-mail e a senha da sua conta.</p>

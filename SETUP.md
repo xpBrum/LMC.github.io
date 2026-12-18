@@ -9,6 +9,8 @@ O repositório canônico é [`xpBrum/LMC.github.io`](https://github.com/xpBrum/L
 1. Em **Settings → Pages**, selecione **Deploy from a branch**, branch `main` e pasta `/(root)`, depois salve.
 2. O site ficará disponível em `https://xpbrum.github.io/LMC.github.io/`. A página inicial encaminha para `LMC.html`.
 
+A identidade visual fica em `identidade.css`; `lmc-marca.svg` contém o desenho extraído do manual fornecido. A fonte DM Sans é carregada do Google Fonts, com Arial como alternativa. Alterações apenas visuais são publicadas pelo GitHub Pages e não exigem mudanças no Supabase.
+
 ## 1. Preparar o Supabase
 
 1. Crie um projeto Supabase. SMTP não é necessário para criar acessos de administrador.

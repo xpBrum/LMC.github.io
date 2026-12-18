@@ -1,0 +1,93 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&display=swap");
+
+:root {
+  --paper: #f7f5f2;
+  --ink: #302e36;
+  --muted: #625e70;
+  --line: #c9c5d5;
+  --accent: #625e70;
+  --sage: #625e70;
+  --plum: #625e70;
+}
+
+body {
+  color: var(--ink);
+  font: 16px/1.5 "DM Sans", Arial, sans-serif;
+}
+
+h1, h2, h3 {
+  color: var(--plum);
+  font-family: "DM Sans", Arial, sans-serif;
+  font-weight: 700;
+}
+
+h1 { font-size: 30px; }
+h2 { font-size: 26px; }
+h3 { font-size: 20px; }
+
+aside {
+  background: #fff;
+  border-color: var(--line);
+}
+
+.brand {
+  line-height: 0;
+  letter-spacing: normal;
+}
+
+.brand img, .lmc-auth-logo {
+  display: block;
+  width: 160px;
+  height: auto;
+  max-width: 100%;
+  background: transparent;
+}
+
+.lmc-auth-logo { margin-bottom: 24px; }
+.brand small { display: none; }
+nav label { color: var(--plum); font-weight: 700; }
+nav button { color: var(--ink); }
+nav button.active {
+  background: #c9c5d5;
+  color: var(--ink);
+  border-left-color: var(--plum);
+  font-weight: 700;
+}
+
+.eyebrow { color: var(--plum); }
+.hero {
+  background: #e8e5ed;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 38px 36px;
+}
+.hero::after { content: none; }
+.panel { background: #fff; border-color: var(--line); }
+.metric { font: 700 36px/1.2 "DM Sans", Arial, sans-serif; color: var(--plum); }
+button, input, select, textarea { border-color: #938da4; }
+button:hover { background: #e8e5ed; }
+button.primary { background: #625e70; border-color: #625e70; color: #fff; }
+button.primary:hover { background: #302e36; border-color: #302e36; }
+button.danger { color: #8b302b; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible {
+  outline: 3px solid #625e70;
+  outline-offset: 2px;
+}
+th { background: #e8e5ed; color: var(--ink); }
+.tag { color: var(--ink); background: #e8e5ed; }
+.calwrap { background: #e8e5ed; }
+.day.closed { background: #e8e5ed; }
+.day.selected { background: #c9c5d5; }
+.dot { background: #625e70; color: #fff; }
+.event { background: #e8e5ed !important; color: var(--ink); }
+.block { background: #ead9cf !important; color: var(--ink); }
+.note { background: #f1eef3; border-color: #625e70; }
+a { color: #625e70; }
+.lmc-auth-card { box-shadow: none; }
+.lmc-auth-card h1 { font-size: 30px; }
+.lmc-auth-message { background: #e8e5ed; color: var(--ink); }
+
+@media (max-width: 800px) {
+  h1 { font-size: 28px; }
+  .hero { padding: 24px; }
+}
