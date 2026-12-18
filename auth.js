@@ -26,13 +26,13 @@
   let saveFailure;
   let settingsMessage = "";
 
-  function showGate(message = "", isError = false, content = "") {
+  function showGate(message = "", isError = false, content = "", showIntro = true) {
     document.body.classList.remove("lmc-authenticated");
     gate.innerHTML = `<section class="lmc-auth-card">
       <img class="lmc-auth-logo" src="lmc-marca.svg" alt="LMC">
-      <div class="eyebrow">Central de gestão</div>
+      ${showIntro ? `<div class="eyebrow">Central de gestão</div>
       <h1>Acesso à LMC</h1>
-      <p class="muted">Entre com o e-mail e a senha da sua conta.</p>
+      <p class="muted">Entre com o e-mail e a senha da sua conta.</p>` : ""}
       ${message ? `<p class="lmc-auth-message ${isError ? "error" : ""}" role="status">${escapeHtml(message)}</p>` : ""}
       ${content}
     </section>`;
@@ -50,9 +50,8 @@
       <input id="lmc-email" name="email" type="email" autocomplete="username" required>
       <label for="lmc-password">Senha</label>
       <input id="lmc-password" name="password" type="password" autocomplete="current-password" required>
-      <button class="primary" type="submit">Entrar</button>
-      <p class="muted">O acesso é individual e os dados ficam separados por cliente.</p>
-    </form>`);
+      <button class="primary" type="submit">Enviar</button>
+    </form>`, false);
     document.getElementById("lmc-login").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
