@@ -22,7 +22,11 @@ function setup() {
         innerHTML: "",
         classList: { add() {}, remove() {} },
         setAttribute() {},
-        addEventListener(name, callback) { this[name] = callback; },
+        addEventListener(name, callback) {
+          this[name] = callback;
+          this.listenerCounts = this.listenerCounts || {};
+          this.listenerCounts[name] = (this.listenerCounts[name] || 0) + 1;
+        },
         remove() { elements.delete(id); },
         querySelectorAll() {
           this.buttons = [...this.innerHTML.matchAll(/data-tenant-id="([^"]+)"/g)].map((match) => ({
@@ -46,7 +50,7 @@ function setup() {
   document.getElementById = (id) => elements.get(id) || null;
   for (const id of ["lmc-auth-gate", "lmc-auth-bar", "lmc-company-avatar",
     "lmc-change-password", "lmc-settings", "lmc-logout", "lmc-select-tenant",
-    "lmc-create-tenant", "lmc-retry-login"]) element(id);
+    "lmc-create-tenant", "lmc-retry-login", "lmc-admin-logout"]) element(id);
   const client = {
     auth: {
       onAuthStateChange() {},
@@ -80,7 +84,8 @@ function setup() {
     switchTenant,
     getTenants: () => tenantList,
     getTenantId: () => tenantId,
-    setSaveFailure: (error) => { saveFailure = error; }
+    setSaveFailure: (error) => { saveFailure = error; },
+    setSignOut: (handler) => { signOut = handler; }
   };
   window.LMCAuth = {`);
   vm.runInContext(source, context);
@@ -119,8 +124,9 @@ test("superadmin abre empresa ativa e vê abas sem cadastro pessoal ou empresa d
   assert.match(tabs, /data-tenant-id="a" aria-pressed="true"/);
   assert.equal(app.getRenderedData().clinic !== undefined, true);
   const bar = app.elements.get("lmc-auth-bar").innerHTML;
-  assert.doesNotMatch(bar, /lmc-change-password|lmc-settings/);
-  assert.match(bar, /id="lmc-logout"[^>]*aria-label="Sair"/);
+  assert.doesNotMatch(bar, /lmc-change-password|lmc-settings|lmc-logout/);
+  const html = fs.readFileSync(path.join(__dirname, "..", "LMC.html"), "utf8");
+  assert.match(html, /id="lmc-notifications"[^>]*><\/div>\s*<button id="lmc-logout"[^>]*aria-label="Sair"/);
 });
 
 test("troca mantém empresa atual em cancelamento, formulário aberto ou erro de salvamento", async () => {
@@ -144,6 +150,11 @@ test("troca mantém empresa atual em cancelamento, formulário aberto ou erro de
   app.window.testAuth.switchTenant("b");
   await tick();
   assert.equal(app.window.testAuth.getTenantId(), "b");
+  assert.equal(app.elements.get("lmc-logout").listenerCounts.click, 1);
+  let logouts = 0;
+  app.window.testAuth.setSignOut(() => { logouts += 1; });
+  app.elements.get("lmc-logout").click();
+  assert.equal(logouts, 1);
   assert.match(app.elements.get("lmc-company-tabs").innerHTML, /data-tenant-id="b" aria-pressed="true"/);
 });
 

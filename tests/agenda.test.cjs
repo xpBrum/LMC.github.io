@@ -15,7 +15,7 @@ function loadApp() {
         elements.set(id, {
           innerHTML: "",
           value: "",
-          insertAdjacentHTML() {},
+          insertAdjacentHTML(_position, html) { this.innerHTML += html; },
           querySelectorAll: () => [],
           showModal() { this.open = true; },
           close() { this.open = false; },
@@ -99,4 +99,16 @@ test("navegação e filtro de serviços funcionam sem a barra de pesquisa", () =
   vm.runInContext("chooseRoute(''); go('Leads')", context);
   assert.equal(vm.runInContext("query", context), "");
   assert.equal(elements.has("search"), false);
+});
+
+test("menu mantém os nomes e usa ícones monocromáticos acessíveis", () => {
+  const { elements } = loadApp();
+  const html = elements.get("nav").innerHTML;
+  assert.equal((html.match(/<svg /g) || []).length, 10);
+  assert.equal((html.match(/aria-hidden="true"/g) || []).length, 10);
+  assert.match(html, /stroke="currentColor"/);
+  for (const label of ["Visão geral", "Agenda", "Clientes", "Leads", "Serviços e valores",
+    "Roteiros", "Galeria", "Gestão interna", "Documentos", "Configurações"]) {
+    assert.ok(html.includes(`<span>${label}</span>`), label);
+  }
 });

@@ -188,7 +188,7 @@
         <input id="lmc-tenant-name" name="name" maxlength="120" required>
         <button class="primary" type="submit">Criar empresa</button>
       </form>
-      <button id="lmc-logout" type="button">Sair</button>
+      <button id="lmc-admin-logout" type="button">Sair</button>
     </div>`);
 
     document.getElementById("lmc-select-tenant").addEventListener("submit", async (event) => {
@@ -226,7 +226,7 @@
       }
     });
 
-    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
+    document.getElementById("lmc-admin-logout").addEventListener("click", () => signOut());
   }
 
   function adminConsoleWithError(message) {
@@ -445,15 +445,7 @@
     }
     bar.innerHTML = `<div class="lmc-auth-bar">
       <span><b>${superadmin ? "Superadmin" : "Administrador"}</b> · ${escapeHtml(tenantName)}</span>
-      <button id="lmc-logout" class="lmc-logout" type="button" aria-label="Sair" title="Sair">
-        <svg viewBox="0 0 48 40" fill="none" aria-hidden="true">
-          <rect x="3" y="2" width="27" height="36" rx="8" fill="currentColor"/>
-          <path d="M17 20h13" stroke="white" stroke-width="3" stroke-linecap="round"/>
-          <path d="M30 20h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
     </div>`;
-    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
   }
 
   function renderCompanies() {
@@ -829,6 +821,7 @@
 
   async function initialize(appApi) {
     app = appApi;
+    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
     const config = window.LMC_SUPABASE_CONFIG;
     if (!config?.url || !config?.anonKey || !window.supabase?.createClient) {
       showGate("Configure o Supabase antes de entrar. Consulte supabase-config.example.js e SETUP.md.", true);
