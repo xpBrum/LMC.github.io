@@ -15,6 +15,7 @@
   let session;
   let profile;
   let tenantId;
+  let tenantDataVersion = 0;
   let tenantName;
   let tenantList = [];
   let loadingSession;
@@ -302,11 +303,12 @@
     try {
       const result = await client
         .from("tenant_data")
-        .select("data")
+        .select("data, version")
         .eq("tenant_id", tenant.id)
         .single();
       if (result.error) throw result.error;
       data = result.data;
+      tenantDataVersion = Number(result.data?.version ?? 0);
       if (!data?.data || typeof data.data !== "object") {
         throw new Error("Os dados desta empresa não estão inicializados.");
       }
@@ -371,7 +373,7 @@
       if (!path.startsWith(`${selectedTenantId}/`)) throw new Error("Arquivo associado a outra empresa.");
       const { data, error } = await client.storage
         .from("tenant-media")
-        .createSignedUrl(path, 604800);
+        .createSignedUrl(path, 900);
       if (error) throw error;
       paths.add(path);
       pathsByUrl.set(data.signedUrl, path);
@@ -387,7 +389,7 @@
         if (!path.startsWith(`${selectedTenantId}/`)) throw new Error("Arquivo associado a outro cliente.");
         const { data, error } = await client.storage
           .from("tenant-media")
-          .createSignedUrl(path, 604800);
+          .createSignedUrl(path, 900);
         if (error) throw error;
         paths.add(path);
         pathsByUrl.set(data.signedUrl, path);
@@ -578,9 +580,17 @@
         button.addEventListener("click", async () => {
           const action = button.dataset.action;
           const isDelete = action === "delete-tenant" || action === "delete-admin";
-          if (isDelete && !confirm(action === "delete-tenant"
-            ? "Excluir permanentemente esta empresa, todos os seus dados e acessos?"
-            : "Excluir permanentemente este administrador e seu acesso?")) return;
+          if (isDelete) {
+            if (action === "delete-tenant") {
+              const tenantPanel = button.closest(".panel");
+              const tenantName = tenantPanel?.querySelector("h4")?.textContent?.split(" — ")[0]?.trim();
+              if (!tenantName || prompt(`Digite "${tenantName}" para confirmar a exclusão permanente da empresa:`) !== tenantName) return;
+            } else {
+              const adminRow = button.closest(".row");
+              const adminEmail = adminRow?.querySelector("span")?.textContent?.split(" — ")[0]?.trim();
+              if (!adminEmail || prompt(`Digite "${adminEmail}" para confirmar a exclusão permanente do administrador:`) !== adminEmail) return;
+            }
+          }
           button.disabled = true;
           status.textContent = "Processando…";
           try {
@@ -623,6 +633,10 @@
     document.getElementById("lmc-companies-tab")?.remove();
     mediaPaths.clear();
     mediaPathsByUrl.clear();
+    document.getElementById("view").replaceChildren();
+    document.getElementById("modal").replaceChildren();
+    const dialog = document.getElementById("dlg");
+    if (dialog?.open) dialog.close();
     loginForm();
   }
 
@@ -711,11 +725,14 @@
           }
         }
 
-        const { error } = await client.from("tenant_data").upsert(
-          { tenant_id: targetTenantId, data: snapshot, updated_at: new Date().toISOString() },
-          { onConflict: "tenant_id" },
-        );
+        const { data: savedRows, error } = await client.from("tenant_data")
+          .update({ data: snapshot })
+          .eq("tenant_id", targetTenantId)
+          .eq("version", tenantDataVersion)
+          .select("version");
         if (error) throw error;
+        if (!savedRows?.length) throw new Error("Outra pessoa alterou os dados. Recarregue antes de salvar novamente.");
+        tenantDataVersion = savedRows[0].version;
         dataSaved = true;
         window.LMCNotifications.refresh();
 
@@ -732,7 +749,7 @@
           const path = snapshot.clinic.logo.slice("storage://".length);
           const { data: signed, error: signError } = await client.storage
             .from("tenant-media")
-            .createSignedUrl(path, 604800);
+            .createSignedUrl(path, 900);
           if (signError) throw signError;
           state.clinic.logo = signed.signedUrl;
           newPathsByUrl.set(signed.signedUrl, path);
@@ -745,7 +762,7 @@
             const path = storageRef.slice("storage://".length);
             const { data: signed, error: signError } = await client.storage
               .from("tenant-media")
-              .createSignedUrl(path, 604800);
+              .createSignedUrl(path, 900);
             if (signError) throw signError;
             item.data = signed.signedUrl;
             newPathsByUrl.set(signed.signedUrl, path);
@@ -787,6 +804,7 @@
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
+        flowType: "pkce",
       },
     });
     client.auth.onAuthStateChange((event, nextSession) => {

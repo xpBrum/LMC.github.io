@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Origin": "https://lmc.app.br",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -11,6 +11,22 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+async function audit(
+  admin: ReturnType<typeof createClient>,
+  actorId: string,
+  action: string,
+  target?: string,
+  detail?: unknown,
+) {
+  const { error } = await admin.from("audit_log").insert({
+    actor_id: actorId,
+    action,
+    target,
+    detail,
+  });
+  if (error) console.error("Could not write audit log.", error);
 }
 
 Deno.serve(async (request) => {
@@ -48,7 +64,7 @@ Deno.serve(async (request) => {
   });
   const { data: callerProfile, error: profileError } = await adminClient
     .from("profiles")
-    .select("role, must_change_password")
+    .select("role, must_change_password, temp_password_expires_at")
     .eq("id", callerData.user.id)
     .maybeSingle();
 
@@ -70,6 +86,10 @@ Deno.serve(async (request) => {
   if ("action" in body && body.action === "change-password") {
     if (!callerProfile?.must_change_password) {
       return jsonResponse({ error: "A troca de senha inicial não está pendente." }, 403);
+    }
+    if (callerProfile.temp_password_expires_at
+      && new Date(callerProfile.temp_password_expires_at).getTime() < Date.now()) {
+      return jsonResponse({ error: "A senha temporária expirou. Solicite uma nova conta ou redefinição." }, 403);
     }
     const password = "password" in body && typeof body.password === "string" ? body.password : "";
     const currentPassword = "currentPassword" in body && typeof body.currentPassword === "string"
@@ -105,7 +125,7 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "Não foi possível alterar a senha inicial." }, 500);
     }
     const { error: updateError } = await adminClient.from("profiles")
-      .update({ must_change_password: false })
+      .update({ must_change_password: false, temp_password_expires_at: null })
       .eq("id", callerData.user.id)
       .select("id")
       .single();
@@ -118,6 +138,13 @@ Deno.serve(async (request) => {
 
   if (callerProfile?.role !== "superadmin") {
     return jsonResponse({ error: "Apenas a superadmin pode gerenciar empresas e administradores." }, 403);
+  }
+
+  const jwt = authorization.replace(/^Bearer\s+/i, "");
+  const claimsPart = jwt.split(".")[1];
+  const claims = claimsPart ? JSON.parse(atob(claimsPart.replace(/-/g, "+").replace(/_/g, "/"))) : {};
+  if (claims.aal !== "aal2") {
+    return jsonResponse({ error: "Confirme o segundo fator MFA para continuar." }, 403);
   }
 
   if ("action" in body && body.action === "list-management") {
@@ -174,6 +201,7 @@ Deno.serve(async (request) => {
       console.error("Could not change tenant status.", updateError);
       return jsonResponse({ error: "Não foi possível alterar o estado da empresa." }, 500);
     }
+    await audit(adminClient, callerData.user.id, "set-tenant-active", tenantId, { active });
     return jsonResponse({ success: true });
   }
 
@@ -190,14 +218,15 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "Não foi possível localizar os acessos da empresa." }, 500);
     }
 
-    const { data: files, error: storageListError } = await adminClient.storage
-      .from("tenant-media")
-      .list(tenantId, { limit: 1000 });
-    if (storageListError) {
-      console.error("Could not list tenant media.", storageListError);
-      return jsonResponse({ error: "Não foi possível consultar os arquivos da empresa." }, 500);
-    }
-    if (files?.length) {
+    for (let round = 0; round < 500; round++) {
+      const { data: files, error: storageListError } = await adminClient.storage
+        .from("tenant-media")
+        .list(tenantId, { limit: 100, sortBy: { column: "name", order: "asc" } });
+      if (storageListError) {
+        console.error("Could not list tenant media.", storageListError);
+        return jsonResponse({ error: "Não foi possível consultar os arquivos da empresa." }, 500);
+      }
+      if (!files?.length) break;
       const { error: storageError } = await adminClient.storage
         .from("tenant-media")
         .remove(files.map((file) => `${tenantId}/${file.name}`));
@@ -205,6 +234,13 @@ Deno.serve(async (request) => {
         console.error("Could not remove tenant media.", storageError);
         return jsonResponse({ error: "Não foi possível excluir os arquivos da empresa." }, 500);
       }
+    }
+    const { data: remainingFiles, error: remainingError } = await adminClient.storage
+      .from("tenant-media")
+      .list(tenantId, { limit: 1 });
+    if (remainingError || remainingFiles?.length) {
+      console.error("Tenant media could not be completely removed.", remainingError);
+      return jsonResponse({ error: "Os arquivos da empresa não puderam ser removidos por completo." }, 500);
     }
 
     const { error: deleteTenantError } = await adminClient
@@ -226,6 +262,7 @@ Deno.serve(async (request) => {
     if (userDeleteErrors.length) {
       return jsonResponse({ error: "A empresa foi excluída, mas uma ou mais contas de administrador não puderam ser removidas." }, 500);
     }
+    await audit(adminClient, callerData.user.id, "delete-tenant", tenantId);
     return jsonResponse({ success: true });
   }
 
@@ -244,6 +281,7 @@ Deno.serve(async (request) => {
       console.error("Could not change administrator status.", updateError);
       return jsonResponse({ error: "Não foi possível alterar o acesso do administrador." }, 500);
     }
+    await audit(adminClient, callerData.user.id, "set-admin-active", adminId, { active });
     return jsonResponse({ success: true });
   }
 
@@ -266,6 +304,7 @@ Deno.serve(async (request) => {
       console.error("Could not permanently delete administrator.", deleteUserError);
       return jsonResponse({ error: "Não foi possível excluir o administrador." }, 500);
     }
+    await audit(adminClient, callerData.user.id, "delete-admin", adminId);
     return jsonResponse({ success: true });
   }
 
@@ -289,12 +328,13 @@ Deno.serve(async (request) => {
 
   let tenant: { id: string; name: string };
   if (tenantId) {
-    const { data, error } = await adminClient.from("tenants").select("id, name").eq("id", tenantId).maybeSingle();
+    const { data, error } = await adminClient.from("tenants").select("id, name, active").eq("id", tenantId).maybeSingle();
     if (error) {
       console.error("Could not find the tenant.", error);
       return jsonResponse({ error: "Não foi possível consultar a empresa." }, 500);
     }
     if (!data) return jsonResponse({ error: "Empresa não encontrada." }, 404);
+    if (!data.active) return jsonResponse({ error: "Não é possível criar acesso para uma empresa desativada." }, 409);
     tenant = data;
   } else {
     const { data, error } = await adminClient.from("tenants").insert({ name }).select("id, name").single();
@@ -310,6 +350,7 @@ Deno.serve(async (request) => {
       console.error("Could not initialize tenant data.", dataError);
       return jsonResponse({ error: "Não foi possível inicializar os dados da empresa." }, 500);
     }
+    await audit(adminClient, callerData.user.id, "create-tenant", tenant.id, { name: tenant.name });
   }
 
   if (!email) return jsonResponse({ tenant }, 201);
@@ -332,6 +373,7 @@ Deno.serve(async (request) => {
     role: "admin",
     tenant_id: tenant.id,
     must_change_password: true,
+    temp_password_expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     active: true,
   });
 
@@ -344,5 +386,6 @@ Deno.serve(async (request) => {
       : "Não foi possível associar o administrador à empresa." }, 500);
   }
 
+  await audit(adminClient, callerData.user.id, "create-admin", created.user.id, { tenantId: tenant.id, email });
   return jsonResponse({ tenant, temporaryPassword }, 201);
 });
