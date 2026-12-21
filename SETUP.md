@@ -58,6 +58,7 @@ Para uma instalação existente, execute novamente `supabase/schema.sql` para ad
 ## 4. Uso
 
 - A superadmin acessa uma empresa ativa e pode trocar entre empresas pelas abas no topo. A troca pede confirmação e aguarda o salvamento pendente. Se não houver empresa ativa, a tela inicial permite criar uma.
+- O acesso da superadmin exige MFA: configure o aplicativo autenticador pelo QR Code e informe o código de seis dígitos. Se o código estiver incorreto, tente novamente na mesma tela.
 - Na tela de login, use o ícone de olho para mostrar ou ocultar a senha.
 - Em **Configurações**, as opções ficam separadas em abas; a seleção permanece ao atualizar a tela.
 - Em **Configurações → Acesso e senha**, altere a senha e, para a superadmin, gerencie empresas e administradores.

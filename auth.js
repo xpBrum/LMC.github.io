@@ -271,20 +271,22 @@
         <label for="lmc-mfa-code">Código de 6 dígitos</label>
         <input id="lmc-mfa-code" name="code" inputmode="numeric" autocomplete="one-time-code"
           minlength="6" maxlength="6" pattern="[0-9]{6}" required>
+        <p id="lmc-mfa-error" class="lmc-auth-message error" role="alert" hidden></p>
         <button class="primary" type="submit">Confirmar MFA</button>
       </form>
     `);
     if (factor.totp?.qr_code) {
-      document.getElementById("lmc-mfa-qr").src =
-        `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(factor.totp.qr_code)))}`;
+      document.getElementById("lmc-mfa-qr").src = factor.totp.qr_code;
     }
 
-    await new Promise((resolve, reject) => {
+    await new Promise((resolve) => {
       document.getElementById("lmc-mfa-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const code = event.currentTarget.elements.namedItem("code").value.trim();
         const button = event.currentTarget.querySelector("button");
+        const status = document.getElementById("lmc-mfa-error");
         button.disabled = true;
+        status.hidden = true;
         try {
           const { data: challenge, error: challengeError } =
             await client.auth.mfa.challenge({ factorId: factor.id });
@@ -297,7 +299,9 @@
           if (verifyError) throw verifyError;
           resolve(true);
         } catch (error) {
-          reject(error);
+          status.textContent = `Não foi possível confirmar o código: ${error.message}`;
+          status.hidden = false;
+          button.disabled = false;
         }
       });
     });
