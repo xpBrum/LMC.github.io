@@ -25,6 +25,7 @@
   let saveQueue = Promise.resolve();
   let saveFailure;
   let settingsMessage = "";
+  let settingsTab = "clientes";
 
   function isCompany(tenant) {
     const name = tenant.name.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -55,13 +56,29 @@
       <label for="lmc-email">E-mail</label>
       <input id="lmc-email" name="email" type="email" autocomplete="username" required>
       <label for="lmc-password">Senha</label>
-      <input id="lmc-password" name="password" type="password" autocomplete="current-password" required>
+      <div class="lmc-password-field">
+        <input id="lmc-password" name="password" type="password" autocomplete="current-password" required>
+        <button id="lmc-password-toggle" class="lmc-password-toggle" type="button" aria-label="Mostrar senha" aria-pressed="false" aria-controls="lmc-password">
+          <svg class="lmc-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 9c2.5 3.5 5.5 5 9 5s6.5-1.5 9-5M5 13l-1.5 2M9 14.5l-.5 2.5M15 14.5l.5 2.5M19 13l1.5 2"/></svg>
+          <svg class="lmc-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
       <button class="primary" type="submit">Enviar</button>
     </form>`, false);
+    const password = document.getElementById("lmc-password");
+    const toggle = document.getElementById("lmc-password-toggle");
+    toggle.addEventListener("click", () => {
+      const visible = password.type === "password";
+      password.type = visible ? "text" : "password";
+      toggle.setAttribute("aria-label", visible ? "Ocultar senha" : "Mostrar senha");
+      toggle.setAttribute("aria-pressed", String(visible));
+      toggle.querySelector(".lmc-eye-open").toggleAttribute("hidden", !visible);
+      toggle.querySelector(".lmc-eye-closed").toggleAttribute("hidden", visible);
+    });
     document.getElementById("lmc-login").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
-      const button = form.querySelector("button");
+      const button = form.querySelector('button[type="submit"]');
       button.disabled = true;
       try {
         const { data, error } = await client.auth.signInWithPassword({
@@ -433,7 +450,10 @@
       <button id="lmc-logout" type="button">Sair</button>
     </div>`;
     document.getElementById("lmc-change-password").addEventListener("click", () => passwordForm());
-    document.getElementById("lmc-settings")?.addEventListener("click", app.openSettings);
+    document.getElementById("lmc-settings")?.addEventListener("click", () => {
+      settingsTab = "acessos";
+      app.openSettings();
+    });
     document.getElementById("lmc-logout").addEventListener("click", () => signOut());
   }
 
@@ -459,20 +479,37 @@
 
   function renderSettings() {
     const view = document.getElementById("view");
+    const originalContent = document.createElement("div");
+    originalContent.append(...view.childNodes);
     const section = document.createElement("section");
-    section.className = "panel";
-    section.innerHTML = `<h2>Clientes e acessos</h2>
-      <p>Clientes são compartilhados entre os administradores desta empresa e não possuem login.</p>
-      <button id="lmc-add-customer" type="button">Cadastrar cliente nesta empresa</button>
-      ${profile.role === "superadmin" ? `<h3>Empresas</h3>
+    section.className = "lmc-settings";
+    const superadmin = profile.role === "superadmin";
+    const tabs = [
+      ["clientes", "Clientes"],
+      ...(superadmin ? [["empresa", "Empresa atual"], ["nova-empresa", "Nova empresa"],
+        ["novo-admin", "Novo administrador"], ["acessos", "Gerenciar acessos"]] : []),
+      ["links", "Links e dados"],
+    ];
+    if (!tabs.some(([id]) => id === settingsTab)) settingsTab = "clientes";
+    const panel = (id, content) =>
+      `<div class="panel lmc-settings-panel" data-settings-panel="${id}"${settingsTab === id ? "" : " hidden"}>${content}</div>`;
+    section.innerHTML = `<h2>Configurações</h2>
+      <div class="lmc-settings-tabs" role="group" aria-label="Seções de configurações">
+        ${tabs.map(([id, label]) => `<button type="button" data-settings-tab="${id}" aria-pressed="${settingsTab === id}">${label}</button>`).join("")}
+      </div>
+      ${panel("clientes", `<h3>Clientes</h3>
+        <p>Clientes são compartilhados entre os administradores desta empresa e não possuem login.</p>
+        <button id="lmc-add-customer" type="button">Cadastrar cliente nesta empresa</button>`)}
+      ${superadmin ? `${panel("empresa", `<h3>Empresa atual</h3>
         <p>Para alterar a logo da empresa atual, abra as informações da empresa.</p>
-        <button id="lmc-company-logo" type="button">Alterar logo da empresa atual</button>
+        <button id="lmc-company-logo" type="button">Alterar logo da empresa atual</button>`)}
+        ${panel("nova-empresa", `<h3>Criar empresa</h3>
         <form id="lmc-create-company">
           <label for="lmc-company-name">Nome da empresa</label>
           <input id="lmc-company-name" name="name" maxlength="120" required>
           <button class="primary" type="submit">Criar empresa</button>
-        </form>
-        <h3>Criar acesso de administrador</h3>
+        </form>`)}
+        ${panel("novo-admin", `<h3>Criar acesso de administrador</h3>
         <form id="lmc-create-admin">
           <label for="lmc-company">Empresa</label>
           <select id="lmc-company" name="tenantId" required>${tenantList.filter((tenant) => tenant.active !== false).map((tenant) =>
@@ -482,12 +519,25 @@
           <input id="lmc-admin-email" name="email" type="email" required>
           <button class="primary" type="submit">Criar acesso</button>
           <p class="muted">Uma senha temporária será exibida uma única vez. Entregue-a por um canal seguro.</p>
-        </form>
-        <h3>Empresas e administradores</h3>
+        </form>`)}
+        ${panel("acessos", `<h3>Empresas e administradores</h3>
         <p class="muted">Desativar mantém todos os dados e acessos associados. Excluir permanentemente remove dados e contas.</p>
-        <div id="lmc-management-list">Carregando…</div>
-        <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}`;
-    view.prepend(section);
+        <div id="lmc-management-list">Carregando…</div>`)}
+        <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}
+      ${panel("links", "")}`;
+    section.querySelector('[data-settings-panel="links"]').append(originalContent);
+    view.append(section);
+    section.querySelectorAll("[data-settings-tab]").forEach((button) => {
+      button.addEventListener("click", () => {
+        settingsTab = button.dataset.settingsTab;
+        section.querySelectorAll("[data-settings-tab]").forEach((tab) => {
+          tab.setAttribute("aria-pressed", String(tab.dataset.settingsTab === settingsTab));
+        });
+        section.querySelectorAll("[data-settings-panel]").forEach((item) => {
+          item.hidden = item.dataset.settingsPanel !== settingsTab;
+        });
+      });
+    });
     section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
     if (profile.role !== "superadmin") return;
     section.querySelector("#lmc-company-logo").addEventListener("click", app.openCompanyInfo);
@@ -618,6 +668,7 @@
     tenantId = undefined;
     tenantName = undefined;
     settingsMessage = "";
+    settingsTab = "clientes";
     window.LMCNotifications.stop();
     document.getElementById("lmc-company-tabs")?.remove();
     mediaPaths.clear();
