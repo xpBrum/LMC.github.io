@@ -245,72 +245,6 @@
     gate.querySelector(".lmc-auth-card").insertBefore(alert, gate.querySelector(".lmc-admin-console"));
   }
 
-  async function requireSuperadminMfa() {
-    const { data: assurance, error: assuranceError } =
-      await client.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (assuranceError) throw assuranceError;
-    if (assurance.currentLevel === "aal2") return true;
-
-    const { data: factors, error: factorsError } = await client.auth.mfa.listFactors();
-    if (factorsError) throw factorsError;
-    let factor = factors?.totp?.find((item) => item.status === "verified");
-
-    if (!factor) {
-      const { data: enrolled, error: enrollError } =
-        await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "LMC Superadmin" });
-      if (enrollError) throw enrollError;
-      factor = enrolled;
-    }
-
-    showGate("Confirme o segundo fator para acessar a administração.", false, `
-      ${factor.totp?.qr_code ? `<img id="lmc-mfa-qr" alt="QR Code TOTP" style="max-width:240px;display:block;margin:12px auto">` : ""}
-      <p class="muted">${factor.totp?.secret
-        ? `Se não puder escanear, segredo: <code>${escapeHtml(factor.totp.secret)}</code>`
-        : "Use seu aplicativo autenticador."}</p>
-      <form id="lmc-mfa-form">
-        <label for="lmc-mfa-code">Código de 6 dígitos</label>
-        <input id="lmc-mfa-code" name="code" inputmode="numeric" autocomplete="one-time-code"
-          minlength="6" maxlength="6" pattern="[0-9]{6}" required>
-        <p id="lmc-mfa-error" class="lmc-auth-message error" role="alert" hidden></p>
-        <button class="primary" type="submit">Confirmar MFA</button>
-      </form>
-    `);
-    if (factor.totp?.qr_code) {
-      document.getElementById("lmc-mfa-qr").src = factor.totp.qr_code;
-    }
-
-    await new Promise((resolve) => {
-      document.getElementById("lmc-mfa-form").addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const code = event.currentTarget.elements.namedItem("code").value.trim();
-        const button = event.currentTarget.querySelector("button");
-        const status = document.getElementById("lmc-mfa-error");
-        button.disabled = true;
-        status.hidden = true;
-        try {
-          const { data: challenge, error: challengeError } =
-            await client.auth.mfa.challenge({ factorId: factor.id });
-          if (challengeError) throw challengeError;
-          const { error: verifyError } = await client.auth.mfa.verify({
-            factorId: factor.id,
-            challengeId: challenge.id,
-            code,
-          });
-          if (verifyError) throw verifyError;
-          resolve(true);
-        } catch (error) {
-          status.textContent = `Não foi possível confirmar o código: ${error.message}`;
-          status.hidden = false;
-          button.disabled = false;
-        }
-      });
-    });
-    const { data: refreshed, error: sessionError } = await client.auth.getSession();
-    if (sessionError) throw sessionError;
-    if (refreshed.session) session = refreshed.session;
-    return true;
-  }
-
   async function activateSession(nextSession) {
     if (!nextSession) {
       loginForm();
@@ -341,7 +275,6 @@
           return;
         }
         if (profile.role === "superadmin") {
-          await requireSuperadminMfa();
           const { data: tenants, error: tenantError } = await client
             .from("tenants")
             .select("id, name, active")
@@ -366,7 +299,7 @@
                 await client.rpc("current_user_is_superadmin");
               if (accessError) throw accessError;
               if (!hasAccess) {
-                throw new Error("Não foi possível verificar o acesso às empresas. Entre novamente e confirme o segundo fator.");
+                throw new Error("Não foi possível verificar o acesso às empresas. Saia e entre novamente.");
               }
             }
             adminConsole();

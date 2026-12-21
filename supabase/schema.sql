@@ -104,8 +104,7 @@ as $$
     where id = (select auth.uid())
       and role = 'superadmin'
       and active
-  )
-  and coalesce((select auth.jwt()->>'aal'), '') = 'aal2';
+  );
 $$;
 
 create or replace function public.current_user_tenant_id()

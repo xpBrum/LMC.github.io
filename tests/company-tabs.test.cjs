@@ -51,14 +51,12 @@ function setup() {
   document.getElementById = (id) => elements.get(id) || null;
   for (const id of ["lmc-auth-gate", "lmc-auth-bar", "lmc-company-avatar",
     "lmc-change-password", "lmc-settings", "lmc-logout", "lmc-select-tenant",
-    "lmc-create-tenant", "lmc-retry-login", "lmc-admin-logout", "lmc-mfa-form",
-    "lmc-mfa-qr", "lmc-mfa-error"]) element(id);
+    "lmc-create-tenant", "lmc-retry-login", "lmc-admin-logout"]) element(id);
   const client = {
     rpc: async () => ({ data: hasSuperadminAccess, error: null }),
     auth: {
       onAuthStateChange() {},
       getSession: async () => ({ data: { session: { user: { id: "user" } } } }),
-      mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal2" }, error: null }) },
     },
     from(table) {
       const query = {
@@ -94,7 +92,7 @@ function setup() {
   window.LMCAuth = {`);
   vm.runInContext(source, context);
   return {
-    window, elements, alerts, client,
+    window, elements, alerts,
     setTenants: (value) => { tenants = value; },
     setSuperadminAccess: (value) => { hasSuperadminAccess = value; },
     setProfile: (value) => { profile = value; },
@@ -225,32 +223,9 @@ test("conta sem espaço principal e sem empresas pode criar empresa", async () =
   assert.match(app.elements.get("lmc-auth-gate").innerHTML, /Criar empresa/);
 });
 
-test("MFA exibe QR do Supabase, permite corrigir código e abre empresa após confirmação", async () => {
+test("superadmin abre empresa com a sessão de e-mail e senha, sem segundo fator", async () => {
   const app = setup();
   app.setTenants([companyA]);
-  const qr = "data:image/svg+xml;utf-8,<svg>qr</svg>";
-  let attempts = 0;
-  app.client.auth.mfa = {
-    getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal1" }, error: null }),
-    listFactors: async () => ({ data: { totp: [] }, error: null }),
-    enroll: async () => ({ data: { id: "factor", totp: { qr_code: qr, secret: "secret" } }, error: null }),
-    challenge: async () => ({ data: { id: "challenge" }, error: null }),
-    verify: async () => ({ error: ++attempts === 1 ? new Error("Código inválido") : null }),
-  };
-  const started = app.start();
-  await tick();
-  assert.equal(app.getLoadedTenant(), undefined);
-  assert.equal(app.elements.get("lmc-mfa-qr").src, qr);
-  const button = {};
-  const form = app.elements.get("lmc-mfa-form");
-  form.elements = { namedItem: () => ({ value: "123456" }) };
-  form.querySelector = () => button;
-  const event = { preventDefault() {}, currentTarget: form };
-  await form.submit(event);
-  assert.match(app.elements.get("lmc-mfa-error").textContent, /Código inválido/);
-  assert.equal(button.disabled, false);
-  assert.equal(app.getLoadedTenant(), undefined);
-  await form.submit(event);
-  await started;
+  await app.start();
   assert.equal(app.getLoadedTenant(), "a");
 });

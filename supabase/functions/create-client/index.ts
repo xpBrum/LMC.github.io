@@ -64,7 +64,7 @@ Deno.serve(async (request) => {
   });
   const { data: callerProfile, error: profileError } = await adminClient
     .from("profiles")
-    .select("role, must_change_password, temp_password_expires_at")
+    .select("role, active, must_change_password, temp_password_expires_at")
     .eq("id", callerData.user.id)
     .maybeSingle();
 
@@ -136,15 +136,8 @@ Deno.serve(async (request) => {
     return jsonResponse({ success: true });
   }
 
-  if (callerProfile?.role !== "superadmin") {
+  if (callerProfile?.role !== "superadmin" || !callerProfile.active) {
     return jsonResponse({ error: "Apenas a superadmin pode gerenciar empresas e administradores." }, 403);
-  }
-
-  const jwt = authorization.replace(/^Bearer\s+/i, "");
-  const claimsPart = jwt.split(".")[1];
-  const claims = claimsPart ? JSON.parse(atob(claimsPart.replace(/-/g, "+").replace(/_/g, "/"))) : {};
-  if (claims.aal !== "aal2") {
-    return jsonResponse({ error: "Confirme o segundo fator MFA para continuar." }, 403);
   }
 
   if ("action" in body && body.action === "list-management") {

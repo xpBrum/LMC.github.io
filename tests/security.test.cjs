@@ -47,14 +47,14 @@ test("Edge Function restringe CORS e exclui Storage paginado", () => {
   assert.match(edge, /https:\/\/lmc\.app\.br/);
   assert.doesNotMatch(edge, /Access-Control-Allow-Origin": "\*"/);
   assert.match(edge, /list\(tenantId, \{ limit: 100/);
-  assert.match(edge, /claims\.aal !== "aal2"/);
+  assert.match(edge, /callerClient\.auth\.getUser\(\)/);
+  assert.match(edge, /callerProfile\?\.role !== "superadmin" \|\| !callerProfile\.active/);
 });
 
-test("superadmin exige MFA e senha temporaria expira no servidor", () => {
-  const auth = fs.readFileSync(path.join(root, "auth.js"), "utf8");
-  const migration = fs.readFileSync(path.join(root, "supabase", "migrations", "20261221_mfa_e_expiracao.sql"), "utf8");
-  assert.match(auth, /requireSuperadminMfa/);
-  assert.match(auth, /challengeAndVerify|mfa\.verify/);
-  assert.match(migration, /auth\.jwt\(\)->>'aal'.*aal2/s);
-  assert.match(migration, /temp_password_expires_at > now\(\)/);
+test("login por senha preserva perfil ativo e expiração de senha temporária", () => {
+  const migration = fs.readFileSync(path.join(root, "supabase", "migrations", "20261221203300_remover_mfa.sql"), "utf8");
+  const schema = fs.readFileSync(path.join(root, "supabase", "schema.sql"), "utf8");
+  assert.match(migration, /role = 'superadmin'\s+and active/);
+  assert.doesNotMatch(migration, /auth\.jwt\(\)|aal2/);
+  assert.match(schema, /temp_password_expires_at > now\(\)/);
 });
