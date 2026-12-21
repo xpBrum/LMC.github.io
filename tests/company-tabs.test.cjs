@@ -13,6 +13,7 @@ function setup() {
   let loadedTenant;
   let renderedData;
   let tenants = [];
+  let hasSuperadminAccess = true;
   let profile = { role: "superadmin", home_tenant_id: "personal", active: true };
 
   function element(id) {
@@ -53,6 +54,7 @@ function setup() {
     "lmc-create-tenant", "lmc-retry-login", "lmc-admin-logout", "lmc-mfa-form",
     "lmc-mfa-qr", "lmc-mfa-error"]) element(id);
   const client = {
+    rpc: async () => ({ data: hasSuperadminAccess, error: null }),
     auth: {
       onAuthStateChange() {},
       getSession: async () => ({ data: { session: { user: { id: "user" } } } }),
@@ -94,6 +96,7 @@ function setup() {
   return {
     window, elements, alerts, client,
     setTenants: (value) => { tenants = value; },
+    setSuperadminAccess: (value) => { hasSuperadminAccess = value; },
     setProfile: (value) => { profile = value; },
     setDialogOpen: (value) => { dialogOpen = value; },
     setConfirmed: (value) => { confirmed = value; },
@@ -173,8 +176,9 @@ test("empresa inicial válida é preservada e erro ao carregar outra mantém a a
   assert.match(app.alerts.at(-1), /falha de conexão/);
 });
 
-test("sem empresa ativa permanece na seleção e não tenta abrir o cadastro pessoal", async () => {
+test("sem empresa ativa e sem espaço principal permanece na seleção", async () => {
   const app = setup();
+  app.setProfile({ role: "superadmin", home_tenant_id: null, active: true });
   app.setTenants([personal, inactive]);
   await app.start();
   assert.equal(app.getLoadedTenant(), undefined);
@@ -182,6 +186,43 @@ test("sem empresa ativa permanece na seleção e não tenta abrir o cadastro pes
   assert.match(app.elements.get("lmc-auth-gate").innerHTML, /class="lmc-banner"[\s\S]*src="banner\.jpeg"/);
   assert.doesNotMatch(app.elements.get("lmc-auth-gate").innerHTML, /Laís/);
   assert.match(app.elements.get("lmc-auth-gate").innerHTML, /disabled/);
+});
+
+test("abre espaço principal anterior quando ele é o único espaço ativo", async () => {
+  const app = setup();
+  app.setTenants([personal, inactive]);
+  await app.start();
+  assert.equal(app.getLoadedTenant(), "personal");
+  assert.equal(app.window.testAuth.getTenantId(), "personal");
+  assert.equal(app.getRenderedData().clinic !== undefined, true);
+  assert.doesNotMatch(app.elements.get("lmc-company-tabs").innerHTML, /Laís/);
+});
+
+test("não apresenta criação de empresa quando o espaço principal não está acessível", async () => {
+  const app = setup();
+  app.setTenants([]);
+  await app.start();
+  assert.equal(app.getLoadedTenant(), undefined);
+  assert.match(app.elements.get("lmc-auth-gate").innerHTML, /espaço principal não foi encontrado/);
+  assert.doesNotMatch(app.elements.get("lmc-auth-gate").innerHTML, /Criar empresa/);
+});
+
+test("não confunde empresas inacessíveis com lista vazia", async () => {
+  const app = setup();
+  app.setProfile({ role: "superadmin", home_tenant_id: null, active: true });
+  app.setTenants([]);
+  app.setSuperadminAccess(false);
+  await app.start();
+  assert.match(app.elements.get("lmc-auth-gate").innerHTML, /Não foi possível verificar o acesso às empresas/);
+  assert.doesNotMatch(app.elements.get("lmc-auth-gate").innerHTML, /Criar empresa/);
+});
+
+test("conta sem espaço principal e sem empresas pode criar empresa", async () => {
+  const app = setup();
+  app.setProfile({ role: "superadmin", home_tenant_id: null, active: true });
+  app.setTenants([]);
+  await app.start();
+  assert.match(app.elements.get("lmc-auth-gate").innerHTML, /Criar empresa/);
 });
 
 test("MFA exibe QR do Supabase, permite corrigir código e abre empresa após confirmação", async () => {

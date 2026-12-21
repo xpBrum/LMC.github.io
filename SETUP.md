@@ -65,6 +65,7 @@ Para uma instalação existente, execute novamente `supabase/schema.sql` para ad
 - Para sair, use o ícone ao lado do sino de notificações.
 - O banner institucional aparece após o login para todos os perfis e em todas as seções.
 - O cadastro com o nome da superadministradora não aparece como empresa. A ocultação não exclui registros ou arquivos existentes no Supabase.
+- Se esse cadastro for o espaço principal anterior e não houver outra empresa ativa, a superadmin volta a abri-lo automaticamente, sem incluí-lo nas abas de empresas.
 - Se a conta não carregar, use **Sair desta sessão e entrar novamente** para encerrar apenas a sessão do navegador atual e tentar outro acesso.
 - Em **Configurações**, a superadmin cria empresas e cria acessos de administrador para uma empresa existente. Ela deve copiar a senha temporária exibida uma única vez e entregá-la por um canal seguro. O administrador troca a senha no primeiro acesso; nenhum e-mail é enviado.
 - Em **Configurações → Alterar logo da empresa atual**, a superadmin pode adicionar ou remover a foto circular exibida no topo do espaço da empresa.

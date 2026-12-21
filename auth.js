@@ -351,6 +351,24 @@
           const home = tenantList.find((tenant) => tenant.id === profile.home_tenant_id && tenant.active !== false)
             || tenantList.find((tenant) => tenant.active !== false);
           if (!home) {
+            const previousHome = tenants.find((tenant) => tenant.id === profile.home_tenant_id);
+            if (previousHome && previousHome.active !== false) {
+              await openTenant(previousHome);
+              return;
+            }
+            if (profile.home_tenant_id) {
+              throw new Error(previousHome
+                ? "O espaço principal está desativado."
+                : "O espaço principal não foi encontrado ou não está acessível. Seus dados não foram alterados.");
+            }
+            if (!tenants.length) {
+              const { data: hasAccess, error: accessError } =
+                await client.rpc("current_user_is_superadmin");
+              if (accessError) throw accessError;
+              if (!hasAccess) {
+                throw new Error("Não foi possível verificar o acesso às empresas. Entre novamente e confirme o segundo fator.");
+              }
+            }
             adminConsole();
             return;
           }
