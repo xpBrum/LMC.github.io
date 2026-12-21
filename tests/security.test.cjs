@@ -49,3 +49,12 @@ test("Edge Function restringe CORS e exclui Storage paginado", () => {
   assert.match(edge, /list\(tenantId, \{ limit: 100/);
   assert.match(edge, /claims\.aal !== "aal2"/);
 });
+
+test("superadmin exige MFA e senha temporaria expira no servidor", () => {
+  const auth = fs.readFileSync(path.join(root, "auth.js"), "utf8");
+  const migration = fs.readFileSync(path.join(root, "supabase", "migrations", "20261221_mfa_e_expiracao.sql"), "utf8");
+  assert.match(auth, /requireSuperadminMfa/);
+  assert.match(auth, /challengeAndVerify|mfa\.verify/);
+  assert.match(migration, /auth\.jwt\(\)->>'aal'.*aal2/s);
+  assert.match(migration, /temp_password_expires_at > now\(\)/);
+});
