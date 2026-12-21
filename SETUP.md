@@ -53,11 +53,12 @@ supabase functions deploy create-client
 
 O Supabase fornece à função `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` no ambiente de execução. Não copie a chave `service_role` para o navegador, para o repositório ou para este arquivo.
 
-Para uma instalação existente, execute novamente `supabase/schema.sql` para adicionar `profiles.home_tenant_id`, `profiles.must_change_password`, `profiles.active` e `tenants.active`, além de atualizar as políticas de acesso. Depois de criar um espaço principal em `tenants` e inicializá-lo em `tenant_data`, associe seu ID ao perfil da superadmin em `profiles.home_tenant_id`. Sem essa associação, ela continuará na tela de seleção de empresas.
+Para uma instalação existente, execute novamente `supabase/schema.sql` para adicionar `profiles.home_tenant_id`, `profiles.must_change_password`, `profiles.active` e `tenants.active`, além de atualizar as políticas de acesso. A superadmin não precisa de uma empresa própria; um `home_tenant_id` válido e ativo, se configurado, continua sendo usado como empresa inicial.
 
 ## 4. Uso
 
-- A superadmin entra no seu espaço principal e pode trocar de empresa pela aba **Trocar empresa** ou pelo seletor superior. A troca pede confirmação e aguarda o salvamento pendente.
+- A superadmin acessa uma empresa ativa e pode trocar entre empresas pelas abas no topo. A troca pede confirmação e aguarda o salvamento pendente. Se não houver empresa ativa, a tela inicial permite criar uma.
+- O cadastro com o nome da superadministradora não aparece como empresa. A ocultação não exclui registros ou arquivos existentes no Supabase.
 - Se a conta não carregar, use **Sair desta sessão e entrar novamente** para encerrar apenas a sessão do navegador atual e tentar outro acesso.
 - Em **Configurações**, a superadmin cria empresas e cria acessos de administrador para uma empresa existente. Ela deve copiar a senha temporária exibida uma única vez e entregá-la por um canal seguro. O administrador troca a senha no primeiro acesso; nenhum e-mail é enviado.
 - Em **Configurações → Alterar logo da empresa atual**, a superadmin pode adicionar ou remover a foto circular exibida no topo do espaço da empresa.

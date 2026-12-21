@@ -87,6 +87,32 @@ a { color: #625e70; }
 .lmc-auth-card h1 { font-size: 30px; }
 .lmc-auth-message { background: #e8e5ed; color: var(--ink); }
 
+.lmc-company-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 4px 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.lmc-company-tabs .lmc-company-tab {
+  flex: 0 0 auto;
+  max-width: 260px;
+  overflow: hidden;
+  padding: 9px 18px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: #e8e5ed;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lmc-company-tabs .lmc-company-tab.active {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: inset 0 3px 0 var(--plum);
+}
+
 .lmc-top-actions { display: flex; align-items: center; gap: 12px; }
 .lmc-company-avatar img {
   display: block;
