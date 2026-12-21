@@ -60,6 +60,7 @@ Para uma instalação existente, execute novamente `supabase/schema.sql` para ad
 - A superadmin acessa uma empresa ativa e pode trocar entre empresas pelas abas no topo. A troca pede confirmação e aguarda o salvamento pendente. Se não houver empresa ativa, a tela inicial permite criar uma.
 - Na tela de login, use o ícone de olho para mostrar ou ocultar a senha.
 - Em **Configurações**, as opções ficam separadas em abas; a seleção permanece ao atualizar a tela.
+- Em **Configurações → Acesso e senha**, altere a senha e, para a superadmin, gerencie empresas e administradores.
 - O cadastro com o nome da superadministradora não aparece como empresa. A ocultação não exclui registros ou arquivos existentes no Supabase.
 - Se a conta não carregar, use **Sair desta sessão e entrar novamente** para encerrar apenas a sessão do navegador atual e tentar outro acesso.
 - Em **Configurações**, a superadmin cria empresas e cria acessos de administrador para uma empresa existente. Ela deve copiar a senha temporária exibida uma única vez e entregá-la por um canal seguro. O administrador troca a senha no primeiro acesso; nenhum e-mail é enviado.

@@ -88,3 +88,15 @@ test("cadastro de cliente salva os novos campos e permite editar registros antig
   assert.match(modal.innerHTML, /value="1990-05-10"/);
   assert.match(modal.innerHTML, /value="cliente@example.com"/);
 });
+
+test("navegação e filtro de serviços funcionam sem a barra de pesquisa", () => {
+  const { context, elements } = loadApp();
+  vm.runInContext(`D.services.push({name:'Limpeza'}); go('Galeria'); filter(0)`, context);
+  assert.equal(vm.runInContext("query", context), "limpeza");
+  assert.equal(elements.has("search"), false);
+  vm.runInContext("go('Roteiros'); filter(0)", context);
+  assert.equal(vm.runInContext("chosen", context), "Limpeza");
+  vm.runInContext("chooseRoute(''); go('Leads')", context);
+  assert.equal(vm.runInContext("query", context), "");
+  assert.equal(elements.has("search"), false);
+});

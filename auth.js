@@ -445,15 +445,14 @@
     }
     bar.innerHTML = `<div class="lmc-auth-bar">
       <span><b>${superadmin ? "Superadmin" : "Administrador"}</b> · ${escapeHtml(tenantName)}</span>
-      <button id="lmc-change-password" type="button">Alterar senha</button>
-      ${superadmin ? '<button id="lmc-settings" type="button">Gerenciar acessos</button>' : ""}
-      <button id="lmc-logout" type="button">Sair</button>
+      <button id="lmc-logout" class="lmc-logout" type="button" aria-label="Sair" title="Sair">
+        <svg viewBox="0 0 48 40" fill="none" aria-hidden="true">
+          <rect x="3" y="2" width="27" height="36" rx="8" fill="currentColor"/>
+          <path d="M17 20h13" stroke="white" stroke-width="3" stroke-linecap="round"/>
+          <path d="M30 20h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
     </div>`;
-    document.getElementById("lmc-change-password").addEventListener("click", () => passwordForm());
-    document.getElementById("lmc-settings")?.addEventListener("click", () => {
-      settingsTab = "acessos";
-      app.openSettings();
-    });
     document.getElementById("lmc-logout").addEventListener("click", () => signOut());
   }
 
@@ -487,7 +486,8 @@
     const tabs = [
       ["clientes", "Clientes"],
       ...(superadmin ? [["empresa", "Empresa atual"], ["nova-empresa", "Nova empresa"],
-        ["novo-admin", "Novo administrador"], ["acessos", "Gerenciar acessos"]] : []),
+        ["novo-admin", "Novo administrador"]] : []),
+      ["acessos", "Acesso e senha"],
       ["links", "Links e dados"],
     ];
     if (!tabs.some(([id]) => id === settingsTab)) settingsTab = "clientes";
@@ -520,10 +520,12 @@
           <button class="primary" type="submit">Criar acesso</button>
           <p class="muted">Uma senha temporária será exibida uma única vez. Entregue-a por um canal seguro.</p>
         </form>`)}
-        ${panel("acessos", `<h3>Empresas e administradores</h3>
-        <p class="muted">Desativar mantém todos os dados e acessos associados. Excluir permanentemente remove dados e contas.</p>
-        <div id="lmc-management-list">Carregando…</div>`)}
         <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}
+      ${panel("acessos", `<h3>Acesso e senha</h3>
+        <button id="lmc-change-password" type="button">Alterar senha</button>
+        ${superadmin ? `<h3>Empresas e administradores</h3>
+        <p class="muted">Desativar mantém todos os dados e acessos associados. Excluir permanentemente remove dados e contas.</p>
+        <div id="lmc-management-list">Carregando…</div>` : ""}`)}
       ${panel("links", "")}`;
     section.querySelector('[data-settings-panel="links"]').append(originalContent);
     view.append(section);
@@ -539,6 +541,7 @@
       });
     });
     section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
+    section.querySelector("#lmc-change-password").addEventListener("click", () => passwordForm());
     if (profile.role !== "superadmin") return;
     section.querySelector("#lmc-company-logo").addEventListener("click", app.openCompanyInfo);
     for (const id of ["lmc-create-company", "lmc-create-admin"]) {

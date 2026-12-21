@@ -118,6 +118,9 @@ test("superadmin abre empresa ativa e vê abas sem cadastro pessoal ou empresa d
   assert.doesNotMatch(tabs, /Laís|Empresa C/);
   assert.match(tabs, /data-tenant-id="a" aria-pressed="true"/);
   assert.equal(app.getRenderedData().clinic !== undefined, true);
+  const bar = app.elements.get("lmc-auth-bar").innerHTML;
+  assert.doesNotMatch(bar, /lmc-change-password|lmc-settings/);
+  assert.match(bar, /id="lmc-logout"[^>]*aria-label="Sair"/);
 });
 
 test("troca mantém empresa atual em cancelamento, formulário aberto ou erro de salvamento", async () => {

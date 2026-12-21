@@ -31,7 +31,7 @@ function setup(role) {
   const form = node();
   const elements = {
     "lmc-auth-gate": gate, "lmc-auth-bar": bar, "lmc-password": password,
-    "lmc-password-toggle": toggle, "lmc-login": form, view,
+    "lmc-password-toggle": toggle, "lmc-login": form, "lmc-set-password": node(), view,
   };
   let section;
   function makeSection() {
@@ -123,5 +123,17 @@ test("abas de configurações mostram uma seção e mantêm a seleção ao rende
 test("administrador não vê opções exclusivas da superadmin", () => {
   const app = setup("admin");
   app.api.renderSettings();
-  assert.deepEqual(app.getSection().tabs.map((tab) => tab.dataset.settingsTab), ["clientes", "links"]);
+  const section = app.getSection();
+  assert.deepEqual(section.tabs.map((tab) => tab.dataset.settingsTab), ["clientes", "acessos", "links"]);
+  assert.match(section.html, /data-settings-panel="acessos"[\s\S]*id="lmc-change-password"/);
+  assert.doesNotMatch(section.html, /id="lmc-management-list"/);
+  section.querySelector("#lmc-change-password").listeners.click();
+  assert.match(app.gate.innerHTML, /Nova senha/);
+});
+
+test("superadmin encontra alteração de senha e gerenciamento na mesma aba", () => {
+  const app = setup("superadmin");
+  app.api.renderSettings();
+  const html = app.getSection().html;
+  assert.match(html, /data-settings-panel="acessos"[\s\S]*id="lmc-change-password"[\s\S]*id="lmc-management-list"/);
 });

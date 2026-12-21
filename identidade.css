@@ -125,8 +125,19 @@ a { color: #625e70; }
   font-weight: 700;
 }
 .lmc-settings-panel { margin-top: 6px; }
+.lmc-settings-panel #lmc-change-password + h3 { margin-top: 28px; }
 .lmc-settings-panel form { max-width: 560px; }
 .lmc-settings-panel form button[type="submit"] { margin-top: 16px; }
+.lmc-auth-bar .lmc-logout {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--plum);
+}
+.lmc-logout svg { width: 40px; height: 34px; }
+.lmc-auth-bar .lmc-logout:hover { background: #e8e5ed; }
 
 .lmc-company-tabs {
   display: flex;
@@ -209,5 +220,6 @@ a { color: #625e70; }
 @media (max-width: 800px) {
   h1 { font-size: 28px; }
   .hero { padding: 24px; }
+  .lmc-auth-bar span { width: auto; }
   .lmc-notification-panel { position: fixed; top: 15vh; right: 18px; left: 18px; width: auto; }
 }
