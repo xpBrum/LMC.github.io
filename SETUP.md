@@ -78,3 +78,9 @@ Para uma instalação existente, execute novamente `supabase/schema.sql` para ad
 - O conteúdo que ainda esteja salvo no IndexedDB de um navegador não é importado nem compartilhado automaticamente. Novas empresas começam sem dados e a migração pode ser planejada separadamente.
 
 Use o site em HTTPS (GitHub Pages) ou em um servidor local. Abrir o HTML diretamente por `file://` não é um modo suportado para autenticação.
+
+## 5. Instalar o aplicativo
+
+O acesso pelo navegador continua disponível. Na tela de login, use **Instalar aplicativo** para abrir a instalação ou consultar as instruções para seu navegador. No Android ou computador, também é possível usar a opção de instalação do navegador; no iPhone/iPad, use **Compartilhar → Adicionar à Tela de Início** no Safari. As opções variam conforme o navegador e só aparecem em HTTPS ou localhost.
+
+O aplicativo precisa de internet para autenticação e para acessar e salvar dados. Sem conexão, uma página informa a indisponibilidade; dados de empresas, clientes e agenda não são armazenados no cache do aplicativo nem podem ser editados offline.

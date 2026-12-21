@@ -64,6 +64,11 @@
         </button>
       </div>
       <button class="primary" type="submit">Enviar</button>
+      <button id="lmc-install-app" class="lmc-install-app" type="button" aria-describedby="lmc-install-help">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M5 17v3h14v-3"/></svg>
+        <span>Instalar aplicativo</span>
+      </button>
+      <p id="lmc-install-help" class="lmc-install-help muted" role="status" hidden></p>
     </form>`, false);
     const password = document.getElementById("lmc-password");
     const toggle = document.getElementById("lmc-password-toggle");
