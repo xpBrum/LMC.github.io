@@ -53,11 +53,17 @@ supabase functions deploy create-client
 
 O Supabase fornece à função `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` no ambiente de execução. Não copie a chave `service_role` para o navegador, para o repositório ou para este arquivo.
 
-Para uma instalação existente, execute novamente `supabase/schema.sql` para adicionar `profiles.home_tenant_id`, `profiles.must_change_password`, `profiles.active` e `tenants.active`, além de atualizar as políticas de acesso. Depois de criar um espaço principal em `tenants` e inicializá-lo em `tenant_data`, associe seu ID ao perfil da superadmin em `profiles.home_tenant_id`. Sem essa associação, ela continuará na tela de seleção de empresas.
+Para uma instalação existente, execute novamente `supabase/schema.sql` para adicionar `profiles.home_tenant_id`, `profiles.must_change_password`, `profiles.active` e `tenants.active`, além de atualizar as políticas de acesso. A superadmin não precisa de uma empresa própria; um `home_tenant_id` válido e ativo, se configurado, continua sendo usado como empresa inicial.
 
 ## 4. Uso
 
-- A superadmin entra no seu espaço principal e pode trocar de empresa pela aba **Trocar empresa** ou pelo seletor superior. A troca pede confirmação e aguarda o salvamento pendente.
+- A superadmin acessa uma empresa ativa e pode trocar entre empresas pelas abas no topo. A troca pede confirmação e aguarda o salvamento pendente. Se não houver empresa ativa, a tela inicial permite criar uma.
+- Na tela de login, use o ícone de olho para mostrar ou ocultar a senha.
+- Em **Configurações**, as opções ficam separadas em abas; a seleção permanece ao atualizar a tela.
+- Em **Configurações → Acesso e senha**, altere a senha e, para a superadmin, gerencie empresas e administradores.
+- Para sair, use o ícone ao lado do sino de notificações.
+- O banner institucional aparece após o login para todos os perfis e em todas as seções.
+- O cadastro com o nome da superadministradora não aparece como empresa. A ocultação não exclui registros ou arquivos existentes no Supabase.
 - Se a conta não carregar, use **Sair desta sessão e entrar novamente** para encerrar apenas a sessão do navegador atual e tentar outro acesso.
 - Em **Configurações**, a superadmin cria empresas e cria acessos de administrador para uma empresa existente. Ela deve copiar a senha temporária exibida uma única vez e entregá-la por um canal seguro. O administrador troca a senha no primeiro acesso; nenhum e-mail é enviado.
 - Em **Configurações → Alterar logo da empresa atual**, a superadmin pode adicionar ou remover a foto circular exibida no topo do espaço da empresa.
@@ -72,3 +78,9 @@ Para uma instalação existente, execute novamente `supabase/schema.sql` para ad
 - O conteúdo que ainda esteja salvo no IndexedDB de um navegador não é importado nem compartilhado automaticamente. Novas empresas começam sem dados e a migração pode ser planejada separadamente.
 
 Use o site em HTTPS (GitHub Pages) ou em um servidor local. Abrir o HTML diretamente por `file://` não é um modo suportado para autenticação.
+
+## 5. Instalar o aplicativo
+
+O acesso pelo navegador continua disponível. Na tela de login, use **Instalar aplicativo** para abrir a instalação ou consultar as instruções para seu navegador. No Android ou computador, também é possível usar a opção de instalação do navegador; no iPhone/iPad, use **Compartilhar → Adicionar à Tela de Início** no Safari. As opções variam conforme o navegador e só aparecem em HTTPS ou localhost.
+
+O aplicativo precisa de internet para autenticação e para acessar e salvar dados. Sem conexão, uma página informa a indisponibilidade; dados de empresas, clientes e agenda não são armazenados no cache do aplicativo nem podem ser editados offline.

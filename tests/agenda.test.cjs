@@ -15,7 +15,7 @@ function loadApp() {
         elements.set(id, {
           innerHTML: "",
           value: "",
-          insertAdjacentHTML() {},
+          insertAdjacentHTML(_position, html) { this.innerHTML += html; },
           querySelectorAll: () => [],
           showModal() { this.open = true; },
           close() { this.open = false; },
@@ -87,4 +87,33 @@ test("cadastro de cliente salva os novos campos e permite editar registros antig
   vm.runInContext("edit('clients', 0)", context);
   assert.match(modal.innerHTML, /value="1990-05-10"/);
   assert.match(modal.innerHTML, /value="cliente@example.com"/);
+});
+
+test("navegação e filtro de serviços funcionam sem a barra de pesquisa", () => {
+  const { context, elements } = loadApp();
+  vm.runInContext(`D.services.push({name:'Limpeza'}); go('Galeria'); filter(0)`, context);
+  assert.equal(vm.runInContext("query", context), "limpeza");
+  assert.equal(elements.has("search"), false);
+  vm.runInContext("go('Roteiros'); filter(0)", context);
+  assert.equal(vm.runInContext("chosen", context), "Limpeza");
+  vm.runInContext("chooseRoute(''); go('Leads')", context);
+  assert.equal(vm.runInContext("query", context), "");
+  assert.equal(elements.has("search"), false);
+});
+
+test("menu mantém os nomes e usa ícones monocromáticos acessíveis", () => {
+  const { elements } = loadApp();
+  const html = elements.get("nav").innerHTML;
+  assert.equal((html.match(/<svg /g) || []).length, 10);
+  assert.equal((html.match(/aria-hidden="true"/g) || []).length, 10);
+  assert.match(html, /stroke="currentColor"/);
+  for (const label of ["Visão geral", "Agenda", "Clientes", "Leads", "Serviços e valores",
+    "Roteiros", "Galeria", "Gestão interna", "Documentos", "Configurações"]) {
+    assert.ok(html.includes(`<span>${label}</span>`), label);
+  }
+});
+
+test("banner institucional fica na área comum autenticada", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "LMC.html"), "utf8");
+  assert.match(html, /<main>[\s\S]*id="lmc-auth-bar"[\s\S]*class="lmc-banner"[\s\S]*src="banner\.jpeg"[\s\S]*id="view"[\s\S]*<\/main>/);
 });

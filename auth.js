@@ -26,6 +26,13 @@
   let saveQueue = Promise.resolve();
   let saveFailure;
   let settingsMessage = "";
+  let settingsTab = "clientes";
+
+  function isCompany(tenant) {
+    const name = tenant.name.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ").toLowerCase();
+    return name !== "lais de araujo mindas das chagas";
+  }
 
   function showGate(message = "", isError = false, content = "", showIntro = true) {
     document.body.classList.remove("lmc-authenticated");
@@ -50,13 +57,34 @@
       <label for="lmc-email">E-mail</label>
       <input id="lmc-email" name="email" type="email" autocomplete="username" required>
       <label for="lmc-password">Senha</label>
-      <input id="lmc-password" name="password" type="password" autocomplete="current-password" required>
+      <div class="lmc-password-field">
+        <input id="lmc-password" name="password" type="password" autocomplete="current-password" required>
+        <button id="lmc-password-toggle" class="lmc-password-toggle" type="button" aria-label="Mostrar senha" aria-pressed="false" aria-controls="lmc-password">
+          <svg class="lmc-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 9c2.5 3.5 5.5 5 9 5s6.5-1.5 9-5M5 13l-1.5 2M9 14.5l-.5 2.5M15 14.5l.5 2.5M19 13l1.5 2"/></svg>
+          <svg class="lmc-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
       <button class="primary" type="submit">Enviar</button>
+      <button id="lmc-install-app" class="lmc-install-app" type="button" aria-describedby="lmc-install-help">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M5 17v3h14v-3"/></svg>
+        <span>Instalar aplicativo</span>
+      </button>
+      <p id="lmc-install-help" class="lmc-install-help muted" role="status" hidden></p>
     </form>`, false);
+    const password = document.getElementById("lmc-password");
+    const toggle = document.getElementById("lmc-password-toggle");
+    toggle.addEventListener("click", () => {
+      const visible = password.type === "password";
+      password.type = visible ? "text" : "password";
+      toggle.setAttribute("aria-label", visible ? "Ocultar senha" : "Mostrar senha");
+      toggle.setAttribute("aria-pressed", String(visible));
+      toggle.querySelector(".lmc-eye-open").toggleAttribute("hidden", !visible);
+      toggle.querySelector(".lmc-eye-closed").toggleAttribute("hidden", visible);
+    });
     document.getElementById("lmc-login").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
-      const button = form.querySelector("button");
+      const button = form.querySelector('button[type="submit"]');
       button.disabled = true;
       try {
         const { data, error } = await client.auth.signInWithPassword({
@@ -146,17 +174,19 @@
   }
 
   function adminConsole() {
-    const options = tenantList.filter((tenant) => tenant.active !== false).map((tenant) =>
+    const activeCompanies = tenantList.filter((tenant) => tenant.active !== false);
+    const options = activeCompanies.map((tenant) =>
       `<option value="${escapeHtml(tenant.id)}">${escapeHtml(tenant.name)}</option>`
     ).join("");
     showGate("", false, `<div class="lmc-admin-console">
-      <h2>Clientes</h2>
+      <div class="lmc-banner"><img src="banner.jpeg" width="1600" height="400" alt="Sua agenda em ordem. Seus clientes bem atendidos. Acompanhe sua rotina de forma simples e organizada."></div>
+      <h2>Empresas</h2>
       <form id="lmc-select-tenant">
-        <label for="lmc-tenant">Selecionar cliente</label>
+        <label for="lmc-tenant">Selecionar empresa</label>
         <select id="lmc-tenant" name="tenant" required>
-          <option value="">Escolha um cliente</option>${options}
+          <option value="">Escolha uma empresa</option>${options}
         </select>
-        <button class="primary" type="submit" ${tenantList.length ? "" : "disabled"}>Abrir acesso</button>
+        <button class="primary" type="submit" ${activeCompanies.length ? "" : "disabled"}>Abrir acesso</button>
       </form>
       <hr>
       <h2>Criar empresa</h2>
@@ -165,7 +195,7 @@
         <input id="lmc-tenant-name" name="name" maxlength="120" required>
         <button class="primary" type="submit">Criar empresa</button>
       </form>
-      <button id="lmc-logout" type="button">Sair</button>
+      <button id="lmc-admin-logout" type="button">Sair</button>
     </div>`);
 
     document.getElementById("lmc-select-tenant").addEventListener("submit", async (event) => {
@@ -182,6 +212,10 @@
       const button = form.querySelector("button");
       button.disabled = true;
       const name = form.elements.namedItem("name").value.trim();
+      if (!isCompany({ name })) {
+        adminConsoleWithError("Este nome pertence à superadministradora, não a uma empresa.");
+        return;
+      }
       showGate("Criando empresa…");
       try {
         const data = await invokeAccessFunction({ name });
@@ -190,7 +224,7 @@
           .select("id, name, active")
           .order("name");
         if (tenantsError) throw tenantsError;
-        tenantList = refreshed;
+        tenantList = refreshed.filter(isCompany);
         const created = tenantList.find((tenant) => tenant.id === data.tenant.id);
         if (!created) throw new Error("O cliente foi criado, mas não apareceu na lista.");
         await openTenant(created);
@@ -199,7 +233,7 @@
       }
     });
 
-    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
+    document.getElementById("lmc-admin-logout").addEventListener("click", () => signOut());
   }
 
   function adminConsoleWithError(message) {
@@ -246,13 +280,13 @@
             .select("id, name, active")
             .order("name");
           if (tenantError) throw tenantError;
-          tenantList = tenants;
-          if (!profile.home_tenant_id) {
+          tenantList = tenants.filter(isCompany);
+          const home = tenantList.find((tenant) => tenant.id === profile.home_tenant_id && tenant.active !== false)
+            || tenantList.find((tenant) => tenant.active !== false);
+          if (!home) {
             adminConsole();
             return;
           }
-          const home = tenantList.find((tenant) => tenant.id === profile.home_tenant_id);
-          if (!home) throw new Error("O espaço principal não foi encontrado.");
           await openTenant(home);
           return;
         }
@@ -340,28 +374,16 @@
 
   function switchTenant(id) {
     const selected = tenantList.find((tenant) => tenant.id === id);
-    if (!selected || selected.id === tenantId) {
-      const switcher = document.getElementById("lmc-switch-tenant");
-      if (switcher) switcher.value = tenantId;
-      return;
-    }
+    if (!selected || selected.id === tenantId) return;
     if (!selected.active) {
       alert("Esta empresa está desativada.");
-      const switcher = document.getElementById("lmc-switch-tenant");
-      if (switcher) switcher.value = tenantId;
       return;
     }
     if (document.querySelector("dialog[open]")) {
       alert("Salve ou feche o formulário aberto antes de trocar de empresa.");
-      const switcher = document.getElementById("lmc-switch-tenant");
-      if (switcher) switcher.value = tenantId;
       return;
     }
-    if (!confirm(`Você está saindo de "${tenantName}" e entrando em "${selected.name}". Deseja continuar?`)) {
-      const switcher = document.getElementById("lmc-switch-tenant");
-      if (switcher) switcher.value = tenantId;
-      return;
-    }
+    if (!confirm(`Você está saindo de "${tenantName}" e entrando em "${selected.name}". Deseja continuar?`)) return;
     openTenant(selected);
   }
 
@@ -409,38 +431,29 @@
         : "";
       avatar.hidden = !logo;
     }
-    let companyTab = document.getElementById("lmc-companies-tab");
-    if (superadmin && !companyTab) {
-      companyTab = document.createElement("button");
-      companyTab.id = "lmc-companies-tab";
-      companyTab.type = "button";
-      companyTab.textContent = "⇄   Trocar empresa";
-      companyTab.addEventListener("click", app.openCompanies);
-      document.getElementById("nav").append(companyTab);
-    } else if (!superadmin && companyTab) {
-      companyTab.remove();
+    let tabs = document.getElementById("lmc-company-tabs");
+    if (superadmin) {
+      if (!tabs) {
+        tabs = document.createElement("div");
+        tabs.id = "lmc-company-tabs";
+        tabs.className = "lmc-company-tabs";
+        tabs.setAttribute("role", "group");
+        tabs.setAttribute("aria-label", "Empresas");
+        const main = document.querySelector("main");
+        main.insertBefore(tabs, main.firstChild);
+      }
+      tabs.innerHTML = tenantList.filter((item) => item.active !== false).map((item) =>
+        `<button type="button" class="lmc-company-tab${item.id === tenantId ? " active" : ""}" data-tenant-id="${escapeHtml(item.id)}" aria-pressed="${item.id === tenantId}">${escapeHtml(item.name)}</button>`
+      ).join("");
+      tabs.querySelectorAll("[data-tenant-id]").forEach((button) => {
+        button.addEventListener("click", () => switchTenant(button.dataset.tenantId));
+      });
+    } else if (tabs) {
+      tabs.remove();
     }
-    const tenantOptions = superadmin
-      ? `<select id="lmc-switch-tenant" aria-label="Trocar empresa">${tenantList.map((item) =>
-        `<option value="${escapeHtml(item.id)}" ${item.id === tenantId ? "selected" : ""} ${item.active === false ? "disabled" : ""}>${escapeHtml(item.name)}${item.active === false ? " (desativada)" : ""}</option>`
-      ).join("")}</select>`
-      : "";
     bar.innerHTML = `<div class="lmc-auth-bar">
       <span><b>${superadmin ? "Superadmin" : "Administrador"}</b> · ${escapeHtml(tenantName)}</span>
-      ${tenantOptions}
-      <button id="lmc-change-password" type="button">Alterar senha</button>
-      ${superadmin ? '<button id="lmc-settings" type="button">Gerenciar acessos</button>' : ""}
-      <button id="lmc-logout" type="button">Sair</button>
     </div>`;
-    const switcher = document.getElementById("lmc-switch-tenant");
-    if (switcher) {
-      switcher.addEventListener("change", () => {
-        switchTenant(switcher.value);
-      });
-    }
-    document.getElementById("lmc-change-password").addEventListener("click", () => passwordForm());
-    document.getElementById("lmc-settings")?.addEventListener("click", app.openSettings);
-    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
   }
 
   function renderCompanies() {
@@ -465,20 +478,38 @@
 
   function renderSettings() {
     const view = document.getElementById("view");
+    const originalContent = document.createElement("div");
+    originalContent.append(...view.childNodes);
     const section = document.createElement("section");
-    section.className = "panel";
-    section.innerHTML = `<h2>Clientes e acessos</h2>
-      <p>Clientes são compartilhados entre os administradores desta empresa e não possuem login.</p>
-      <button id="lmc-add-customer" type="button">Cadastrar cliente nesta empresa</button>
-      ${profile.role === "superadmin" ? `<h3>Empresas</h3>
+    section.className = "lmc-settings";
+    const superadmin = profile.role === "superadmin";
+    const tabs = [
+      ["clientes", "Clientes"],
+      ...(superadmin ? [["empresa", "Empresa atual"], ["nova-empresa", "Nova empresa"],
+        ["novo-admin", "Novo administrador"]] : []),
+      ["acessos", "Acesso e senha"],
+      ["links", "Links e dados"],
+    ];
+    if (!tabs.some(([id]) => id === settingsTab)) settingsTab = "clientes";
+    const panel = (id, content) =>
+      `<div class="panel lmc-settings-panel" data-settings-panel="${id}"${settingsTab === id ? "" : " hidden"}>${content}</div>`;
+    section.innerHTML = `<h2>Configurações</h2>
+      <div class="lmc-settings-tabs" role="group" aria-label="Seções de configurações">
+        ${tabs.map(([id, label]) => `<button type="button" data-settings-tab="${id}" aria-pressed="${settingsTab === id}">${label}</button>`).join("")}
+      </div>
+      ${panel("clientes", `<h3>Clientes</h3>
+        <p>Clientes são compartilhados entre os administradores desta empresa e não possuem login.</p>
+        <button id="lmc-add-customer" type="button">Cadastrar cliente nesta empresa</button>`)}
+      ${superadmin ? `${panel("empresa", `<h3>Empresa atual</h3>
         <p>Para alterar a logo da empresa atual, abra as informações da empresa.</p>
-        <button id="lmc-company-logo" type="button">Alterar logo da empresa atual</button>
+        <button id="lmc-company-logo" type="button">Alterar logo da empresa atual</button>`)}
+        ${panel("nova-empresa", `<h3>Criar empresa</h3>
         <form id="lmc-create-company">
           <label for="lmc-company-name">Nome da empresa</label>
           <input id="lmc-company-name" name="name" maxlength="120" required>
           <button class="primary" type="submit">Criar empresa</button>
-        </form>
-        <h3>Criar acesso de administrador</h3>
+        </form>`)}
+        ${panel("novo-admin", `<h3>Criar acesso de administrador</h3>
         <form id="lmc-create-admin">
           <label for="lmc-company">Empresa</label>
           <select id="lmc-company" name="tenantId" required>${tenantList.filter((tenant) => tenant.active !== false).map((tenant) =>
@@ -488,13 +519,29 @@
           <input id="lmc-admin-email" name="email" type="email" required>
           <button class="primary" type="submit">Criar acesso</button>
           <p class="muted">Uma senha temporária será exibida uma única vez. Entregue-a por um canal seguro.</p>
-        </form>
-        <h3>Empresas e administradores</h3>
+        </form>`)}
+        <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}
+      ${panel("acessos", `<h3>Acesso e senha</h3>
+        <button id="lmc-change-password" type="button">Alterar senha</button>
+        ${superadmin ? `<h3>Empresas e administradores</h3>
         <p class="muted">Desativar mantém todos os dados e acessos associados. Excluir permanentemente remove dados e contas.</p>
-        <div id="lmc-management-list">Carregando…</div>
-        <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}`;
-    view.prepend(section);
+        <div id="lmc-management-list">Carregando…</div>` : ""}`)}
+      ${panel("links", "")}`;
+    section.querySelector('[data-settings-panel="links"]').append(originalContent);
+    view.append(section);
+    section.querySelectorAll("[data-settings-tab]").forEach((button) => {
+      button.addEventListener("click", () => {
+        settingsTab = button.dataset.settingsTab;
+        section.querySelectorAll("[data-settings-tab]").forEach((tab) => {
+          tab.setAttribute("aria-pressed", String(tab.dataset.settingsTab === settingsTab));
+        });
+        section.querySelectorAll("[data-settings-panel]").forEach((item) => {
+          item.hidden = item.dataset.settingsPanel !== settingsTab;
+        });
+      });
+    });
     section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
+    section.querySelector("#lmc-change-password").addEventListener("click", () => passwordForm());
     if (profile.role !== "superadmin") return;
     section.querySelector("#lmc-company-logo").addEventListener("click", app.openCompanyInfo);
     for (const id of ["lmc-create-company", "lmc-create-admin"]) {
@@ -508,13 +555,16 @@
         const body = Object.fromEntries(new FormData(form));
         if (id === "lmc-create-admin") body.action = "create-admin";
         try {
+          if (id === "lmc-create-company" && !isCompany({ name: body.name })) {
+            throw new Error("Este nome pertence à superadministradora, não a uma empresa.");
+          }
           const data = await invokeAccessFunction(body);
           if (id === "lmc-create-company") {
             const { data: tenants, error: tenantsError } = await client.from("tenants").select("id, name, active").order("name");
             if (tenantsError) {
               throw new Error(`Empresa criada, mas a lista não foi atualizada: ${tenantsError.message}`);
             }
-            tenantList = tenants;
+            tenantList = tenants.filter(isCompany);
             renderAuthBar();
             settingsMessage = "Empresa criada. Selecione-a para criar o acesso de um administrador.";
             app.render();
@@ -545,7 +595,7 @@
       .select("id, name, active")
       .order("name");
     if (error) throw error;
-    tenantList = data ?? [];
+    tenantList = (data ?? []).filter(isCompany);
   }
 
   async function loadManagementSettings(section) {
@@ -556,7 +606,7 @@
       const data = await invokeAccessFunction({ action: "list-management" });
       await refreshTenantList();
       renderAuthBar();
-      container.innerHTML = (data.tenants ?? []).map((tenant) => {
+      container.innerHTML = (data.tenants ?? []).filter(isCompany).map((tenant) => {
         const admins = (data.admins ?? []).filter((admin) => admin.tenantId === tenant.id);
         return `<div class="panel">
           <h4>${escapeHtml(tenant.name)} — ${tenant.active ? "Ativa" : "Desativada"}</h4>
@@ -629,8 +679,9 @@
     tenantId = undefined;
     tenantName = undefined;
     settingsMessage = "";
+    settingsTab = "clientes";
     window.LMCNotifications.stop();
-    document.getElementById("lmc-companies-tab")?.remove();
+    document.getElementById("lmc-company-tabs")?.remove();
     mediaPaths.clear();
     mediaPathsByUrl.clear();
     document.getElementById("view").replaceChildren();
@@ -793,6 +844,7 @@
 
   async function initialize(appApi) {
     app = appApi;
+    document.getElementById("lmc-logout").addEventListener("click", () => signOut());
     const config = window.LMC_SUPABASE_CONFIG;
     if (!config?.url || !config?.anonKey || !window.supabase?.createClient) {
       showGate("Configure o Supabase antes de entrar. Consulte supabase-config.example.js e SETUP.md.", true);
