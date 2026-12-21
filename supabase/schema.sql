@@ -30,6 +30,9 @@ alter table public.profiles
 alter table public.profiles
   add column if not exists active boolean not null default true;
 
+alter table public.profiles
+  add column if not exists temp_password_expires_at timestamptz;
+
 create table if not exists public.tenant_data (
   tenant_id uuid primary key references public.tenants (id) on delete cascade,
   data jsonb not null default '{
@@ -65,7 +68,8 @@ create table if not exists public.tenant_data (
       "6": ""
     }
   }'::jsonb,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  version integer not null default 0
 );
 
 create or replace function public.create_pending_profile()
