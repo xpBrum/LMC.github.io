@@ -106,6 +106,8 @@ a { color: #625e70; }
 }
 .lmc-password-toggle svg { width: 22px; height: 22px; }
 .lmc-password-toggle svg[hidden] { display: none; }
+.lmc-banner { margin: 0 0 24px; overflow: hidden; border-radius: 12px; }
+.lmc-banner img { display: block; width: 100%; height: auto; background: transparent; }
 
 .lmc-settings > h2 { margin-bottom: 18px; }
 .lmc-settings-tabs {

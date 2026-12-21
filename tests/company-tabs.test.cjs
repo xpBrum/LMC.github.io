@@ -177,6 +177,7 @@ test("sem empresa ativa permanece na seleção e não tenta abrir o cadastro pes
   await app.start();
   assert.equal(app.getLoadedTenant(), undefined);
   assert.match(app.elements.get("lmc-auth-gate").innerHTML, /Criar empresa/);
+  assert.match(app.elements.get("lmc-auth-gate").innerHTML, /class="lmc-banner"[\s\S]*src="banner\.jpeg"/);
   assert.doesNotMatch(app.elements.get("lmc-auth-gate").innerHTML, /Laís/);
   assert.match(app.elements.get("lmc-auth-gate").innerHTML, /disabled/);
 });

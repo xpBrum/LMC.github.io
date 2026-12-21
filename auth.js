@@ -173,6 +173,7 @@
       `<option value="${escapeHtml(tenant.id)}">${escapeHtml(tenant.name)}</option>`
     ).join("");
     showGate("", false, `<div class="lmc-admin-console">
+      <div class="lmc-banner"><img src="banner.jpeg" width="1600" height="400" alt="Sua agenda em ordem. Seus clientes bem atendidos. Acompanhe sua rotina de forma simples e organizada."></div>
       <h2>Empresas</h2>
       <form id="lmc-select-tenant">
         <label for="lmc-tenant">Selecionar empresa</label>

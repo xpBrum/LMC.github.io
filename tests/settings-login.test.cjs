@@ -91,6 +91,7 @@ test("mostrar senha alterna tipo, ícone e acessibilidade sem alterar o valor", 
   app.api.loginForm();
   assert.match(app.gate.innerHTML, /type="password"/);
   assert.match(app.gate.innerHTML, /type="submit">Enviar/);
+  assert.doesNotMatch(app.gate.innerHTML, /banner\.jpeg/);
   app.toggle.listeners.click();
   assert.equal(app.password.type, "text");
   assert.equal(app.toggle.attributes["aria-label"], "Ocultar senha");

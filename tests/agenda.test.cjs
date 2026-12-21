@@ -112,3 +112,8 @@ test("menu mantém os nomes e usa ícones monocromáticos acessíveis", () => {
     assert.ok(html.includes(`<span>${label}</span>`), label);
   }
 });
+
+test("banner institucional fica na área comum autenticada", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "LMC.html"), "utf8");
+  assert.match(html, /<main>[\s\S]*id="lmc-auth-bar"[\s\S]*class="lmc-banner"[\s\S]*src="banner\.jpeg"[\s\S]*id="view"[\s\S]*<\/main>/);
+});
