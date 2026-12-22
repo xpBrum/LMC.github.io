@@ -24,3 +24,31 @@ self.addEventListener("fetch", (event) => {
     return (await cache.match(offlineUrl)) || Response.error();
   }));
 });
+
+self.addEventListener("push", (event) => {
+  let kind;
+  try {
+    kind = event.data?.json()?.kind;
+  } catch (error) {
+    console.error("Notificação push inválida.", error);
+  }
+  const body = kind === "reminder"
+    ? "Há um atendimento programado em aproximadamente 30 minutos."
+    : kind === "test" ? "Notificações ativadas neste dispositivo." : "A agenda ou a disponibilidade foi alterada.";
+  event.waitUntil(self.registration.showNotification("LMC", {
+    body,
+    icon: new URL("pwa-icon-v2-192.png", self.registration.scope).href,
+    badge: new URL("pwa-icon-v2-192.png", self.registration.scope).href,
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const target = new URL("LMC.html", self.registration.scope).href;
+    const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const existing = clients.find((client) => client.url.startsWith(self.registration.scope));
+    if (existing) return existing.focus();
+    return self.clients.openWindow(target);
+  })());
+});

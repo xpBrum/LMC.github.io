@@ -686,6 +686,7 @@
 
   async function signOut(localOnly = false) {
     try {
+      await window.LMCPush.beforeSignOut();
       const { error } = await client.auth.signOut(localOnly ? { scope: "local" } : undefined);
       if (error) throw error;
     } catch (error) {

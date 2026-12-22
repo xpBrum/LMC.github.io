@@ -76,6 +76,7 @@ function setup() {
     LMC_SUPABASE_CONFIG: { url: "example", anonKey: "example" },
     supabase: { createClient: () => client },
     LMCNotifications: { start() {}, stop() {} },
+    LMCPush: { async beforeSignOut() {} },
   };
   const context = vm.createContext({
     window, document, console, Response, alert: (message) => alerts.push(message),

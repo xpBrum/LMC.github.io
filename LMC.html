@@ -24,8 +24,8 @@ dialog{border:1px solid var(--line);padding:28px;width:min(740px,94vw);max-heigh
 <div id="lmc-company-avatar" class="lmc-company-avatar" hidden></div></div></div>
 <div id="lmc-auth-bar" aria-live="polite"></div>
 <div class="lmc-banner"><img src="banner.jpeg" width="1600" height="400" alt="Sua agenda em ordem. Seus clientes bem atendidos. Acompanhe sua rotina de forma simples e organizada."></div>
-<div id="view"></div></main><dialog id="dlg"><div id="modal"></div></dialog><script src="vendor/supabase.js"></script><script src="supabase-config.js"></script><script src="notifications.js?v=20261221-seguranca"></script>
-<script src="auth.js?v=20261221-email-senha"></script>
+<div id="view"></div></main><dialog id="dlg"><div id="modal"></div></dialog><script src="vendor/supabase.js"></script><script src="supabase-config.js"></script><script src="push.js?v=20261221-push"></script><script src="notifications.js?v=20261221-push"></script>
+<script src="auth.js?v=20261221-push"></script>
 <script src="pwa.js?v=20261221-install"></script>
 <script>const seed={"services":[],"scripts":[],"ops":[],"questions":[],"media":[],"docs":[],"clients":[],"leads":[],"packages":[],"events":[],"links":[],"clinic":{"name":"","subtitle":"","legal":"","company":"","cnpj":"","address":"","phone":"","email":"","logo":""},"hours":{"0":"","1":"","2":"","3":"","4":"","5":"","6":""}};</script><script>
 const $=id=>document.getElementById(id), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random();let D=seed, page='Visão geral', query='',date=new Date(),mode='Dia';const groups={'Operação':['Visão geral','Agenda','Clientes','Leads'],'Conhecimento':['Serviços e valores','Roteiros','Galeria'],'Administração':['Gestão interna','Documentos','Configurações']};

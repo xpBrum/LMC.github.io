@@ -15,6 +15,7 @@
       ${badge ? `<span class="lmc-notification-badge">${badge}</span>` : ""}
     </button>${open ? `<section class="lmc-notification-panel" aria-label="Lista de notificações">
       <div class="lmc-notification-heading"><h2>Notificações</h2><button type="button" data-close>Fechar</button></div>
+      <div id="lmc-push-controls"></div>
       ${errorMessage ? `<p role="alert">${escapeHtml(errorMessage)}</p><button type="button" data-retry>Tentar novamente</button>` : ""}
       ${!errorMessage && !items.length ? `<p>${loading ? "Carregando…" : "Nenhuma notificação."}</p>` : ""}
       <ul>${items.map((item) => `<li>
@@ -38,6 +39,7 @@
     });
     root.querySelector("[data-retry]")?.addEventListener("click", refresh);
     root.querySelector("[data-more]")?.addEventListener("click", () => load(true));
+    window.LMCPush.render();
     root.querySelectorAll("[data-id]").forEach((button) => {
       button.addEventListener("click", () => readNotification(button.dataset.id));
     });
@@ -109,6 +111,7 @@
     stop();
     client = nextClient;
     userId = nextUserId;
+    window.LMCPush.start(client, userId);
     render();
     refresh();
     timer = setInterval(refresh, 20000);
@@ -126,6 +129,7 @@
     errorMessage = "";
     hasMore = false;
     open = false;
+    window.LMCPush.stop();
     root.innerHTML = "";
   }
 
