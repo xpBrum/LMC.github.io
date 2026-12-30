@@ -150,6 +150,7 @@
   function dashboard() {
     const demands = state.demands;
     const today = iso(new Date());
+    const now = Date.now();
     const delayed = state.followups.filter((f) =>
       f.proximo_em < today && !["Concluído", "Cancelado", "Reprogramado"].includes(f.status));
     const tiles = [
@@ -162,8 +163,23 @@
       ["Follow-ups do dia", state.followups.filter((f) => f.proximo_em === today && !["Concluído", "Cancelado"].includes(f.status)).length, "followups-hoje"],
       ["Follow-ups atrasados", delayed.length, "followups-atrasados"],
     ];
+    const upcoming = [
+      ...demands.filter((d) => d.execucao_em >= today && !["Concluída", "Cancelada"].includes(d.status))
+        .map((d) => ({ day: d.execucao_em, time: d.inicio?.slice(0, 5) || "", end: d.termino?.slice(0, 5) || "", label: d.titulo, kind: "Demanda", id: d.id })),
+      ...state.followups.filter((f) => f.proximo_em >= today && !["Concluído", "Cancelado"].includes(f.status))
+        .map((f) => ({ day: f.proximo_em, time: f.horario?.slice(0, 5) || "", label: f.assunto || "Follow-up", kind: "Follow-up", id: f.demanda_id })),
+    ].filter((activity) => activity.day !== today || !activity.time
+      || new Date(`${activity.day}T${activity.end || activity.time}`).getTime() >= now)
+      .sort((a, b) => a.day.localeCompare(b.day) || (a.time || "99:99").localeCompare(b.time || "99:99"));
+    const deadlines = demands.filter((d) => d.prazo && !["Concluída", "Cancelada"].includes(d.status)
+      && new Date(d.prazo).getTime() >= now)
+      .sort((a, b) => new Date(a.prazo) - new Date(b.prazo));
     return `<h3>Visão geral</h3><div class="grid">${tiles.map(([label, count, filter]) =>
-      `<button type="button" class="panel" onclick="LMCAssessoria.filter('${filter}')"><b>${esc(label)}</b><div class="metric">${count}</div></button>`).join("")}</div>`;
+      `<button type="button" class="panel" onclick="LMCAssessoria.filter('${filter}')"><b>${esc(label)}</b><div class="metric">${count}</div></button>`).join("")}</div>
+      <h3>Próximas atividades</h3>${upcoming.map((activity) =>
+        `<div class="panel"><button type="button" onclick="LMCAssessoria.openDemand(${activity.id})">${esc(activity.label)}</button> · ${esc(activity.kind)} · ${esc(showDate(activity.day))}${activity.time ? ` ${esc(activity.time)}` : " · Sem horário"}</div>`).join("") || "<p>Nenhuma atividade futura.</p>"}
+      <h3>Próximos prazos</h3>${deadlines.map((d) =>
+        `<div class="panel"><button type="button" onclick="LMCAssessoria.openDemand(${d.id})">${value(d, "titulo")}</button> · ${esc(showDate(d.prazo))}</div>`).join("") || "<p>Nenhum prazo futuro.</p>"}`;
   }
 
   let demandFilter = "";

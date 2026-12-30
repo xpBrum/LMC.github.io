@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], error = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], error = null, clock = null } = {}) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
@@ -59,6 +59,10 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   const context = vm.createContext({
     window, document: { createElement: () => element("new"), getElementById: element },
     $: element, page: "Visão geral", render() {}, console, alert() {},
+    Date: clock === null ? Date : class extends Date {
+      constructor(...args) { super(...(args.length ? args : [clock])); }
+      static now() { return clock; }
+    },
     esc: (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char])),
     iso: (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`,
@@ -125,6 +129,57 @@ test("carregamento busca todas as páginas de demandas", async () => {
   await tick();
   app.window.LMCAssessoria.open();
   assert.match(app.elements.get("view").innerHTML, /Demandas recebidas[\s\S]*501/);
+});
+
+test("visão geral ordena próximas atividades e prazos e abre suas demandas", async () => {
+  const date = (days) => {
+    const value = new Date();
+    value.setDate(value.getDate() + days);
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  };
+  const future = (days) => new Date(Date.now() + days * 86400000).toISOString();
+  const app = setup({
+    access: true,
+    config: { modalidade: "assessoria" },
+    demands: [
+      { id: 1, tenant_id: "tenant", titulo: "Mais tarde", status: "Programada", execucao_em: date(2), prazo: future(3) },
+      { id: 2, tenant_id: "tenant", titulo: "<Primeira>", status: "Recebida", execucao_em: date(1), prazo: future(1) },
+      { id: 3, tenant_id: "tenant", titulo: "Finalizada", status: "Concluída", execucao_em: date(1), prazo: future(1) },
+      { id: 4, tenant_id: "tenant", titulo: "Passada", status: "Recebida", execucao_em: date(-1), prazo: future(-1) },
+    ],
+    followups: [{ id: "f", tenant_id: "tenant", demanda_id: 1, assunto: "Retorno", status: "Pendente", proximo_em: date(1), horario: "09:00" }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  const html = app.elements.get("view").innerHTML;
+  const activities = html.split("<h3>Próximas atividades</h3>")[1].split("<h3>Próximos prazos</h3>")[0];
+  const deadlines = html.split("<h3>Próximos prazos</h3>")[1];
+  assert.ok(activities.indexOf("Retorno") < activities.indexOf("&lt;Primeira&gt;"));
+  assert.ok(activities.indexOf("&lt;Primeira&gt;") < activities.indexOf("Mais tarde"));
+  assert.match(activities, /openDemand\(1\).*Retorno/);
+  assert.match(activities, /Sem horário/);
+  assert.ok(deadlines.indexOf("&lt;Primeira&gt;") < deadlines.indexOf("Mais tarde"));
+  assert.doesNotMatch(activities + deadlines, /Finalizada|Passada|<Primeira>/);
+});
+
+test("próximas atividades incluem atividades em curso e sem horário, mas não horários encerrados", async () => {
+  const app = setup({
+    clock: new Date(2026, 5, 2, 12).getTime(),
+    access: true,
+    config: { modalidade: "assessoria" },
+    demands: [
+      { id: 1, tenant_id: "tenant", titulo: "Encerrada hoje", status: "Programada", execucao_em: "2026-06-02", inicio: "09:00", termino: "10:00" },
+      { id: 2, tenant_id: "tenant", titulo: "Em curso", status: "Em andamento", execucao_em: "2026-06-02", inicio: "11:00", termino: "13:00" },
+      { id: 3, tenant_id: "tenant", titulo: "Sem hora", status: "Recebida", execucao_em: "2026-06-02" },
+    ],
+    followups: [{ id: "f", tenant_id: "tenant", demanda_id: 3, assunto: "Contato passado", status: "Pendente", proximo_em: "2026-06-02", horario: "10:00" }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  const activities = app.elements.get("view").innerHTML.split("<h3>Próximas atividades</h3>")[1].split("<h3>Próximos prazos</h3>")[0];
+  assert.match(activities, /Em curso/);
+  assert.match(activities, /Sem hora/);
+  assert.doesNotMatch(activities, /Encerrada hoje|Contato passado/);
 });
 
 test("arrastar reagenda a demanda preservando duração e versão", async () => {
