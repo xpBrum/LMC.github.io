@@ -21,6 +21,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   }
   const records = {
     assessoria_config: config ? [config] : [],
+    assessoria_acessos: [],
     assessoria_demandas: demands,
     assessoria_followups: followups,
     assessoria_categorias: [],
@@ -73,7 +74,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   const client = {
     from: (name) => new Query(name),
     rpc: async (name, args) => {
-      if (name === "criar_demanda_assessoria_com_tempo") operations.push({ action: "rpc", name, args });
+      if (["criar_demanda_assessoria_com_tempo", "salvar_config_assessoria"].includes(name)) operations.push({ action: "rpc", name, args });
       return { data: access, error: null };
     },
     storage: { from: (bucket) => ({
@@ -106,6 +107,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
       currentTenantId: () => "tenant",
       currentTenantName: () => "Empresa teste",
       isSuperadmin: () => superadmin,
+      listManagement: async () => ({ admins: [] }),
     },
     crypto: { randomUUID: () => "00000000-0000-4000-8000-000000000301" },
   };
@@ -118,6 +120,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
       constructor(form) { this.values = form.testValues; }
       [Symbol.iterator]() { return Object.entries(this.values)[Symbol.iterator](); }
       get(name) { return this.values[name]; }
+      getAll(name) { const value = this.values[name]; return value === undefined ? [] : [].concat(value); }
     },
     TextEncoder, TextDecoder, Uint8Array, btoa, atob,
     Date: clock === null ? Date : class extends Date {
@@ -140,6 +143,59 @@ test("administrador não autorizado não vê o módulo de assessoria", async () 
   const app = setup({ config: { modalidade: "assessoria" }, access: false });
   await tick();
   assert.equal(app.elements.get("assessoria-nav").hidden, true);
+});
+
+test("módulos desativados ocultam navegação, indicadores e edição da demanda vinculada", async () => {
+  const app = setup({
+    access: true,
+    config: { modalidade: "integrada", modulos: { demandas: false, viagens: false, atClientes: false } },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Programada",
+      execucao_em: "2026-06-02", inicio: "09:00:00", termino: "10:00:00", solicitante: "Pessoa" }],
+    followups: [{ id: "f1", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02",
+      horario: "11:00", assunto: "Retorno", status: "Pendente" }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  let html = app.elements.get("view").innerHTML;
+  assert.doesNotMatch(html, /Demandas recebidas|Viagens em planejamento|>Central de demandas</);
+  assert.match(html, /Follow-ups do dia/);
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-02");
+  html = app.elements.get("view").innerHTML;
+  assert.match(html, /09:00 · Demanda/);
+  assert.match(html, /11:00 · Follow-up/);
+  assert.doesNotMatch(html, /\+ Demanda/);
+  let dragged = false;
+  app.window.LMCAssessoria.calendarDrag({ dataTransfer: { setData() { dragged = true; } } }, 0);
+  assert.equal(dragged, false);
+  await app.window.LMCAssessoria.openDemand(1);
+  html = app.getModal();
+  assert.match(html, /somente para consulta/);
+  assert.match(html, /Pessoa/);
+  assert.match(html, /\+ Follow-up/);
+  assert.doesNotMatch(html, /Editar demanda|Adicionar anexo|Novo registro/);
+  app.window.LMCAssessoria.editDemand(1);
+  assert.match(app.alerts.at(-1), /desativado/);
+  assert.equal(app.window.LMCAssessoria.legacyAllowed("atClientes"), false);
+  assert.equal(app.window.LMCAssessoria.legacyAllowed("atAgenda"), true);
+});
+
+test("configuração salva flags e preserva valores anteriores da grade e extensões", async () => {
+  const app = setup({ superadmin: true, access: true,
+    config: { modalidade: "integrada", cor: "#79658f", modulos: { agendaInicio: 7, agendaFim: 18, extra: "preservar" } } });
+  await tick();
+  await app.window.LMCAssessoria.configure();
+  assert.match(app.getModal(), /Módulos da assessoria/);
+  const form = app.elements.get("form");
+  form.testValues = { modalidade: "integrada", cor: "#79658f", agendaInicio: "7", agendaFim: "18", mod_followups: "on" };
+  form.querySelector = () => ({ disabled: false });
+  await form.onsubmit({ preventDefault() {} });
+  const args = app.operations.find((entry) => entry.name === "salvar_config_assessoria").args;
+  assert.equal(args.p_modulos.followups, true);
+  assert.equal(args.p_modulos.demandas, false);
+  assert.equal(args.p_modulos.agendaInicio, 7);
+  assert.equal(args.p_modulos.agendaFim, 18);
+  assert.equal(args.p_modulos.extra, "preservar");
 });
 
 test("assessoria apresenta demandas reais, sinaliza atraso e escapa os dados", async () => {

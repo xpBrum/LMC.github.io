@@ -163,6 +163,23 @@ test("agenda consolidada filtra empresas, navega e preserva edição da empresa 
   assert.match(elements.get("view").innerHTML, /&lt;Visitante&gt;/);
 });
 
+test("agenda consolidada mantém consulta quando atendimento da empresa está desativado", async () => {
+  const { context, elements } = loadApp({
+    superAgenda: true,
+    auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => [{ id: "a", name: "Empresa A", events: null }] },
+    executive: { legacyAllowed: () => false, generalCalendar: async () => ({ colors: {}, events: [] }) },
+  });
+  vm.runInContext(`D.events = [{date:'2026-06-02', start:'09:00', end:'10:00', client:'Atual'}];
+    pick('2026-06-02'); go('Agenda')`, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  const html = elements.get("view").innerHTML;
+  assert.match(html, /Atual/);
+  assert.doesNotMatch(html, /\+ Novo agendamento|Disponibilidade semanal/);
+  vm.runInContext("window.LMCSuperAgenda.open(0)", context);
+  assert.match(elements.get("modal").innerHTML, /agenda de atendimento desta empresa está desativada/i);
+  assert.doesNotMatch(elements.get("modal").innerHTML, /Editar registro/);
+});
+
 test("falha de carregamento é visível e a agenda de administrador não muda", async () => {
   const broken = loadApp({
     superAgenda: true,

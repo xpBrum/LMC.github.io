@@ -5,6 +5,16 @@
   const followupStatuses = ["Pendente", "Contato realizado", "Aguardando retorno", "Respondido",
     "Reprogramado", "Concluído", "Cancelado"];
   const tripStatuses = ["Em planejamento", "Confirmada", "Em andamento", "Concluída", "Cancelada"];
+  const executiveModules = [
+    ["agenda", "Agenda operacional"], ["demandas", "Central de demandas"], ["followups", "Follow-ups"],
+    ["viagens", "Viagens"], ["tempos", "Horas trabalhadas"], ["categorias", "Categorias"],
+    ["checklists", "Checklists"], ["contatos", "Contatos"], ["icloud", "Acesso ao iCloud"],
+  ];
+  const legacyModules = [
+    ["atAgenda", "Agenda"], ["atClientes", "Clientes"], ["atLeads", "Leads"],
+    ["atServicos", "Serviços e valores"], ["atRoteiros", "Roteiros"], ["atGaleria", "Galeria"],
+    ["atGestaoInterna", "Gestão interna"], ["atDocumentos", "Documentos"],
+  ];
   let state;
   let generation = 0;
   let section = "Visão geral";
@@ -37,6 +47,20 @@
   const select = (name, label, values, selected) =>
     `<label for="ass-${name}">${esc(label)}</label><select id="ass-${name}" name="${name}">${options(values, selected)}</select>`;
   const enabled = () => state?.config && state.config.modalidade !== "atendimento" && state.access;
+  const flag = (config, key) => !Object.prototype.hasOwnProperty.call(config?.modulos || {}, key)
+    || config.modulos[key] === true;
+  const can = (key) => !!enabled() && flag(state.config, key);
+  const requireModule = (key) => can(key) || (alert("Este módulo está desativado para o contratante."), false);
+  const legacyAllowed = (key) => !!state && !state.loading && !state.error &&
+    (!state.config || (state.config.modalidade !== "assessoria" && flag(state.config, key)));
+
+  function updateLegacyNavigation() {
+    const buttons = document.getElementById("nav")?.querySelectorAll("button") || [];
+    for (const button of buttons) {
+      const module = legacyModules.find(([, label]) => button.textContent.trim() === label);
+      if (module) button.hidden = !(module[0] === "atAgenda" && superadmin()) && !legacyAllowed(module[0]);
+    }
+  }
 
   function reset() {
     generation++;
@@ -53,6 +77,7 @@
     calendarStatus = "";
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = true;
+    updateLegacyNavigation();
   }
 
   async function tenantChanged() {
@@ -63,7 +88,7 @@
     state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], error: "" };
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = !superadmin();
-    if (page === "Assessoria") render();
+    render();
     try {
       const [config, access] = await Promise.all([
         db().from("assessoria_config").select("*").eq("tenant_id", tenantId).maybeSingle(),
@@ -83,7 +108,7 @@
     }
     if (request !== generation) return;
     state.loading = false;
-    if (page === "Assessoria") render();
+    render();
   }
 
   async function loadData(request = generation) {
@@ -131,8 +156,9 @@
     const [demands, followups, configs] = await Promise.all([
       readAll("assessoria_demandas", "id,tenant_id,titulo,status,execucao_em,inicio,termino"),
       readAll("assessoria_followups", "id,tenant_id,demanda_id,assunto,status,proximo_em,horario"),
-      readAll("assessoria_config", "tenant_id,modalidade,cor", "tenant_id"),
+      readAll("assessoria_config", "tenant_id,modalidade,cor,modulos", "tenant_id"),
     ]);
+    const configByTenant = Object.fromEntries(configs.map((config) => [config.tenant_id, config]));
     const colors = Object.fromEntries(configs.filter((c) => c.modalidade !== "atendimento").map((c) => [c.tenant_id, c.cor]));
     const events = [
       ...demands.filter((d) => colors[d.tenant_id] && d.execucao_em && !["Concluída", "Cancelada"].includes(d.status)).map((d) => ({
@@ -140,7 +166,8 @@
         end: d.termino?.slice(0, 5) || "", client: d.titulo, kind: "Demanda",
         status: d.status, source: "assessoria", demandId: d.id,
       })),
-      ...followups.filter((f) => colors[f.tenant_id] && !["Concluído", "Cancelado"].includes(f.status)).map((f) => ({
+      ...followups.filter((f) => colors[f.tenant_id] && flag(configByTenant[f.tenant_id], "followups") &&
+        !["Concluído", "Cancelado"].includes(f.status)).map((f) => ({
         tenantId: f.tenant_id, date: f.proximo_em, start: f.horario?.slice(0, 5) || "",
         end: "", client: f.assunto || "Follow-up", kind: "Follow-up",
         status: f.status, source: "assessoria", demandId: f.demanda_id,
@@ -196,14 +223,16 @@
       ["Atrasadas", demands.filter(isLate).length, "atrasada"],
       ["Aguardando retorno", demands.filter((d) => d.status === "Aguardando terceiros").length, "Aguardando terceiros"],
       ["Aguardando aprovação", demands.filter((d) => d.status === "Aguardando aprovação").length, "Aguardando aprovação"],
+    ].filter(() => can("demandas"));
+    if (can("followups")) tiles.push(
       ["Follow-ups do dia", state.followups.filter((f) => f.proximo_em === today && !["Concluído", "Cancelado"].includes(f.status)).length, "followups-hoje"],
       ["Follow-ups atrasados", delayed.length, "followups-atrasados"],
-      ["Viagens em planejamento", state.trips.filter((trip) => trip.status === "Em planejamento").length, "viagens-planejamento"],
-    ];
+    );
+    if (can("viagens")) tiles.push(["Viagens em planejamento", state.trips.filter((trip) => trip.status === "Em planejamento").length, "viagens-planejamento"]);
     const upcoming = [
       ...demands.filter((d) => d.execucao_em >= today && !["Concluída", "Cancelada"].includes(d.status))
         .map((d) => ({ day: d.execucao_em, time: d.inicio?.slice(0, 5) || "", end: d.termino?.slice(0, 5) || "", label: d.titulo, kind: "Demanda", id: d.id })),
-      ...state.followups.filter((f) => f.proximo_em >= today && !["Concluído", "Cancelado"].includes(f.status))
+      ...state.followups.filter((f) => can("followups") && f.proximo_em >= today && !["Concluído", "Cancelado"].includes(f.status))
         .map((f) => ({ day: f.proximo_em, time: f.horario?.slice(0, 5) || "", label: f.assunto || "Follow-up", kind: "Follow-up", id: f.demanda_id })),
     ].filter((activity) => activity.day !== today || !activity.time
       || new Date(`${activity.day}T${activity.end || activity.time}`).getTime() >= now)
@@ -214,12 +243,13 @@
     const monthlyMinutes = timesForMonth(today.slice(0, 7)).reduce((total, entry) => total + entry.minutos, 0);
     return `<h3>Visão geral</h3><div class="grid">${tiles.map(([label, count, filter]) =>
       `<button type="button" class="panel" onclick="LMCAssessoria.filter('${filter}')"><b>${esc(label)}</b><div class="metric">${count}</div></button>`).join("")}
-      <button type="button" class="panel" onclick="LMCAssessoria.showTimeMonth()"><b>Horas trabalhadas no mês</b><div class="metric">${duration(monthlyMinutes)}</div></button></div>
-      ${hasUndatedTime() ? '<p class="note">Tempos anteriores sem data não estão incluídos nas horas mensais.</p>' : ""}
-      <h3>Próximas atividades</h3>${upcoming.map((activity) =>
+      ${can("tempos") ? `<button type="button" class="panel" onclick="LMCAssessoria.showTimeMonth()"><b>Horas trabalhadas no mês</b><div class="metric">${duration(monthlyMinutes)}</div></button>` : ""}</div>
+      ${can("tempos") && hasUndatedTime() ? '<p class="note">Tempos anteriores sem data não estão incluídos nas horas mensais.</p>' : ""}
+      ${can("agenda") ? `<h3>Próximas atividades</h3>${upcoming.map((activity) =>
         `<div class="panel"><button type="button" onclick="LMCAssessoria.openDemand(${activity.id})">${esc(activity.label)}</button> · ${esc(activity.kind)} · ${esc(showDate(activity.day))}${activity.time ? ` ${esc(activity.time)}` : " · Sem horário"}</div>`).join("") || "<p>Nenhuma atividade futura.</p>"}
-      <h3>Próximos prazos</h3>${deadlines.map((d) =>
-        `<div class="panel"><button type="button" onclick="LMCAssessoria.openDemand(${d.id})">${value(d, "titulo")}</button> · ${esc(showDate(d.prazo))}</div>`).join("") || "<p>Nenhum prazo futuro.</p>"}`;
+      ` : ""}
+      ${can("demandas") ? `<h3>Próximos prazos</h3>${deadlines.map((d) =>
+        `<div class="panel"><button type="button" onclick="LMCAssessoria.openDemand(${d.id})">${value(d, "titulo")}</button> · ${esc(showDate(d.prazo))}</div>`).join("") || "<p>Nenhum prazo futuro.</p>"}` : ""}`;
   }
 
   let demandFilter = "";
@@ -298,7 +328,7 @@
         .map((d) => ({ day: d.execucao_em, start: d.inicio?.slice(0, 5), end: d.termino?.slice(0, 5),
           label: d.titulo, demandId: d.id, kind: "Demanda", status: statusLabel(d.status),
           rawStatus: d.status, category: d.categoria, id: d.id, version: d.versao })),
-      ...state.followups.filter((f) => !["Cancelado", "Concluído"].includes(f.status)).map((f) =>
+      ...state.followups.filter((f) => can("followups") && !["Cancelado", "Concluído"].includes(f.status)).map((f) =>
         ({ day: f.proximo_em, start: f.horario?.slice(0, 5), label: f.assunto || "Follow-up",
           demandId: f.demanda_id, kind: "Follow-up", status: f.status, rawStatus: f.status,
           category: state.demands.find((d) => d.id === f.demanda_id)?.categoria || "", id: f.id, version: f.versao })),
@@ -312,7 +342,8 @@
       && other.start < entry.end && other.end > entry.start);
     const card = (entry, style = "") => {
       const index = entries.indexOf(entry);
-      return `<button type="button" class="sa-event" ${entry.start ? 'draggable="true"' : ""} ondragstart="LMCAssessoria.calendarDrag(event,${index})" ondragend="LMCAssessoria.calendarEnd()"
+      const draggable = entry.start && can(entry.kind === "Demanda" ? "demandas" : "followups");
+      return `<button type="button" class="sa-event" ${draggable ? 'draggable="true"' : ""} ondragstart="LMCAssessoria.calendarDrag(event,${index})" ondragend="LMCAssessoria.calendarEnd()"
         style="--event-color:${entry.kind === "Follow-up" ? "#598997" : esc(state.config.cor)};${style}"
         onclick="LMCAssessoria.openDemand(${entry.demandId})">${esc(entry.start || "Sem horário")} · ${esc(entry.kind)}${conflict(entry) ? " · Conflito" : ""}<strong>${esc(entry.label)}</strong><small>${esc(entry.status)}</small></button>`;
     };
@@ -355,11 +386,11 @@
           card(entry, `top:${(begin - startHour * 60) * 1.2}px;height:${Math.max(20, (end - begin) * 1.2)}px;left:calc(${lane * 100 / Math.max(1, lanes.length)}% + 2px);width:calc(${100 / Math.max(1, lanes.length)}% - 4px)`)).join("")}</div>`;
       }).join("");
       content = `<div class="sa-scroll"><div class="sa-timeline ${days.length === 1 ? "sa-single" : ""}" style="--day-count:${days.length}">
-        <div></div>${days.map((day) => `<div class="sa-day-heading">${esc(new Date(`${day}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short", day: "numeric" }))}<br><button type="button" onclick="LMCAssessoria.newForDay('${day}')">+ Demanda</button></div>`).join("")}
+        <div></div>${days.map((day) => `<div class="sa-day-heading">${esc(new Date(`${day}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short", day: "numeric" }))}${can("demandas") ? `<br><button type="button" onclick="LMCAssessoria.newForDay('${day}')">+ Demanda</button>` : ""}</div>`).join("")}
         <small>Sem horário</small>${days.map((day) => `<div>${entries.filter((entry) => entry.day === day && !entry.start).map((entry) => card(entry)).join("")}</div>`).join("")}
         <div class="sa-hours" style="height:${height}px">${labels}</div>${columns}</div></div>`;
     }
-    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">Arraste atividades com horário para reagendar. Altere a duração na demanda. Recorrência e lembretes ainda não estão disponíveis.</p>${content}</section>`;
+    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">${can("demandas") ? "Arraste atividades com horário para reagendar. Altere a duração na demanda." : "Demandas estão disponíveis somente para consulta."} Recorrência e lembretes ainda não estão disponíveis.</p>${content}</section>`;
   }
 
   function renderAssessoria() {
@@ -380,11 +411,13 @@
       return;
     }
     const calendarName = window.LMCAuth.currentTenantName() === "Marco Anton" ? "Agenda do Marco — iCloud" : "Agenda do contratante — iCloud";
-    $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a></div></div>
+    const sectionModule = executiveModules.find(([, label]) => label === section);
+    const allowedSection = section === "Visão geral" || (sectionModule && can(sectionModule[0]));
+    $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}${can("icloud") ? `<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a>` : ""}</div></div>
       <p class="note">Versão inicial: lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
-      <div class="row">${["Visão geral", "Agenda operacional", "Central de demandas", "Follow-ups", "Viagens", "Horas trabalhadas", "Categorias", "Checklists", "Contatos"].map((name) =>
+      <div class="row">${["Visão geral", ...executiveModules.filter(([key]) => key !== "icloud" && can(key)).map(([, label]) => label)].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
-      ${section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : models()}`;
+      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : models()}`;
   }
 
   function categories() {
@@ -400,6 +433,7 @@
   }
 
   function editModel(id) {
+    if (!requireModule("checklists")) return;
     const model = id ? state.models.find((item) => item.id === id) : null;
     if (id && !model) return alert("Modelo não encontrado.");
     const data = model || { nome: "", categoria: "", etapas: [] };
@@ -483,6 +517,7 @@
   }
 
   function editTrip(id) {
+    if (!requireModule("viagens")) return;
     const item = id ? state.trips.find((trip) => trip.id === id) : null;
     if (id && !item) return alert("Viagem não encontrada. Atualize a tela.");
     const data = item || { status: "Em planejamento" };
@@ -510,6 +545,7 @@
   }
 
   function editContact(id) {
+    if (!requireModule("contatos")) return;
     const item = id ? state.contacts.find((contact) => contact.id === id) : null;
     if (id && !item) return alert("Contato não encontrado. Atualize a tela.");
     const data = item || {};
@@ -576,6 +612,7 @@
   }
 
   function editDemand(id, day) {
+    if (!requireModule("demandas")) return;
     const item = id ? state.demands.find((entry) => entry.id === id) : null;
     if (id && !item) return alert("Demanda não encontrada. Atualize a tela.");
     const data = item ? { ...item, recebido_em: localDateTime(item.recebido_em), prazo: localDateTime(item.prazo) }
@@ -592,7 +629,7 @@
       ${field("inicio", "Início", data, "time")}${field("termino", "Término", data, "time")}
       ${select("status", "Situação", statuses, data.status)}${field("proxima_acao", "Próxima ação", data)}
       ${textArea("observacoes", "Observações", data)}${item?.minutos > 0 ? field("minutos", "Tempo anterior sem data (minutos; não incluído no mês)", data, "number") : ""}
-      ${item ? "" : `${field("tempo_inicial", "Tempo dedicado inicial (minutos, opcional)", data, "number")}${field("data_tempo", "Data do tempo inicial", data, "date")}`}
+      ${item || !can("tempos") ? "" : `${field("tempo_inicial", "Tempo dedicado inicial (minutos, opcional)", data, "number")}${field("data_tempo", "Data do tempo inicial", data, "date")}`}
       <button class="primary">Salvar</button></form>`);
     const form = $("form");
     form.onsubmit = async (event) => {
@@ -647,30 +684,34 @@
       const checklist = state.checklist.filter((step) => step.demanda_id === id);
       const times = state.times.filter((entry) => entry.demanda_id === id)
         .sort((a, b) => b.data.localeCompare(a.data) || a.id.localeCompare(b.id));
-      show(`<h3>Demanda #${id} · ${value(item, "titulo")}</h3>
+      show(`<h3 id="ass-demand-details">Demanda #${id} · ${value(item, "titulo")}</h3>
         <p>${esc(statusLabel(item.status))}${isLate(item) ? " · Atrasada" : ""} · Prazo: ${esc(showDate(item.prazo))}</p>
-        <p>${value(item, "descricao")}</p><p><b>Próxima ação:</b> ${value(item, "proxima_acao")}</p>
-        <div class="row"><button type="button" onclick="LMCAssessoria.editDemand(${id})">Editar demanda</button><button type="button" onclick="LMCAssessoria.editFollowup(${id})">+ Follow-up</button></div>
-        <h3>Tempo dedicado</h3><p>Total registrado com data: ${duration(times.reduce((sum, entry) => sum + entry.minutos, 0))}</p>
+        <p><b>Recebida em:</b> ${esc(showDate(item.recebido_em))} · <b>Solicitante:</b> ${value(item, "solicitante")} · <b>Área:</b> ${value(item, "area")} · <b>Canal:</b> ${value(item, "canal")}</p>
+        <p><b>Categoria:</b> ${value(item, "categoria")} · <b>Prioridade:</b> ${value(item, "prioridade")} · <b>Execução:</b> ${esc(showDate(item.execucao_em))} ${value(item, "inicio")} – ${value(item, "termino")}</p>
+        <p><b>Descrição:</b> ${value(item, "descricao")}</p><p><b>Próxima ação:</b> ${value(item, "proxima_acao")}</p><p><b>Observações:</b> ${value(item, "observacoes")}</p>
+        ${can("demandas") ? "" : '<p class="note">Demanda disponível somente para consulta.</p>'}
+        <div class="row">${can("demandas") ? `<button type="button" onclick="LMCAssessoria.editDemand(${id})">Editar demanda</button>` : ""}${can("followups") ? `<button type="button" onclick="LMCAssessoria.editFollowup(${id})">+ Follow-up</button>` : ""}</div>
+        ${can("tempos") ? `<h3>Tempo dedicado</h3><p>Total registrado com data: ${duration(times.reduce((sum, entry) => sum + entry.minutos, 0))}</p>
         ${item.minutos > 0 ? `<p class="note">Tempo anterior sem data: ${duration(item.minutos)}. Não incluído nas horas mensais.</p>` : ""}
         ${times.map((entry) => `<div class="panel"><b>${esc(showDate(entry.data))} · ${duration(entry.minutos)}</b><p>${value(entry, "descricao")}</p>
           <button type="button" onclick="LMCAssessoria.editTime(${id},'${entry.id}')">Editar</button>
           <button type="button" class="danger" onclick="LMCAssessoria.deleteTime(${id},'${entry.id}')">Excluir</button></div>`).join("") || "<p>Nenhum tempo registrado com data.</p>"}
-        <button type="button" onclick="LMCAssessoria.editTime(${id})">+ Registrar tempo</button>
-        <h3>Checklist</h3>${checklist.map((step, index) => `<div class="row panel">
+        <button type="button" onclick="LMCAssessoria.editTime(${id})">+ Registrar tempo</button>` : ""}
+        ${can("checklists") ? `<h3>Checklist</h3>${checklist.map((step, index) => `<div class="row panel">
           <label><input type="checkbox" style="width:auto" ${step.concluido ? "checked" : ""} onchange="LMCAssessoria.toggleStep(${id},'${step.id}',this.checked)"> ${value(step, "descricao")}</label>
           <button type="button" onclick="LMCAssessoria.editStep(${id},'${step.id}')">Editar</button>
           <button type="button" ${index === 0 ? "disabled" : ""} onclick="LMCAssessoria.moveStep(${id},'${step.id}',-1)">↑</button>
           <button type="button" ${index === checklist.length - 1 ? "disabled" : ""} onclick="LMCAssessoria.moveStep(${id},'${step.id}',1)">↓</button>
           <button type="button" class="danger" onclick="LMCAssessoria.deleteStep(${id},'${step.id}')">Excluir</button></div>`).join("") || "<p>Nenhuma etapa.</p>"}
-        <button type="button" onclick="LMCAssessoria.addStep(${id})">+ Etapa</button>
-        <h3>Follow-ups</h3>${list.map((f) => `<div class="panel"><b>${value(f, "assunto")}</b> · ${esc(showDate(f.proximo_em))} · ${value(f, "responsavel")} · ${value(f, "status")} <button type="button" onclick="LMCAssessoria.editFollowup(${id},'${f.id}')">Editar</button></div>`).join("") || "<p>Nenhum acompanhamento.</p>"}
+        <button type="button" onclick="LMCAssessoria.addStep(${id})">+ Etapa</button>` : ""}
+        ${can("followups") ? `<h3>Follow-ups</h3>${list.map((f) => `<div class="panel"><b>${value(f, "assunto")}</b> · ${esc(showDate(f.proximo_em))} · ${value(f, "responsavel")} · ${value(f, "status")} <button type="button" onclick="LMCAssessoria.editFollowup(${id},'${f.id}')">Editar</button></div>`).join("") || "<p>Nenhum acompanhamento.</p>"}` : ""}
         <h3>Anexos</h3>${attachmentResult.error ? `<p role="alert">Não foi possível carregar os anexos: ${esc(attachmentResult.error.message)}</p><button type="button" onclick="LMCAssessoria.openDemand(${id})">Tentar novamente</button>` :
-          `<form id="ass-attachment-form" onsubmit="LMCAssessoria.uploadAttachment(event,${id})"><label for="ass-attachment-file">Arquivo (até 10 MB)</label><input id="ass-attachment-file" name="arquivo" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx" required><button>Adicionar anexo</button></form>
-          ${attachments.map((file, index) => `<div class="panel row"><span>${esc(file.name)}</span><button type="button" onclick="LMCAssessoria.downloadAttachment(${id},${index})">Baixar</button><button type="button" class="danger" onclick="LMCAssessoria.deleteAttachment(${id},${index})">Excluir</button></div>`).join("") || "<p>Nenhum anexo.</p>"}`}
-        <h3>Histórico</h3><form id="ass-history-form"><label for="ass-history-text">Novo registro</label><textarea id="ass-history-text" name="descricao" required></textarea><button>Registrar</button></form>
+          `${can("demandas") ? `<form id="ass-attachment-form" onsubmit="LMCAssessoria.uploadAttachment(event,${id})"><label for="ass-attachment-file">Arquivo (até 10 MB)</label><input id="ass-attachment-file" name="arquivo" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx" required><button>Adicionar anexo</button></form>` : ""}
+          ${attachments.map((file, index) => `<div class="panel row"><span>${esc(file.name)}</span><button type="button" onclick="LMCAssessoria.downloadAttachment(${id},${index})">Baixar</button>${can("demandas") ? `<button type="button" class="danger" onclick="LMCAssessoria.deleteAttachment(${id},${index})">Excluir</button>` : ""}</div>`).join("") || "<p>Nenhum anexo.</p>"}`}
+        <h3>Histórico</h3>${can("demandas") ? '<form id="ass-history-form"><label for="ass-history-text">Novo registro</label><textarea id="ass-history-text" name="descricao" required></textarea><button>Registrar</button></form>' : ""}
         ${history.map((h) => `<div class="panel"><b>${esc(showDate(h.criado_em))} · ${value(h, "tipo")}</b><p>${value(h, "descricao")}</p>${Object.keys(h.detalhes || {}).length ? `<details><summary>Detalhes da alteração</summary><pre style="white-space:pre-wrap">${esc(JSON.stringify(h.detalhes, null, 2))}</pre></details>` : ""}</div>`).join("")}`);
-      $("ass-history-form").onsubmit = async (event) => {
+      const historyForm = document.getElementById("ass-history-form");
+      if (historyForm) historyForm.onsubmit = async (event) => {
         event.preventDefault();
         const form = event.target;
         const descricao = new FormData(form).get("descricao").trim();
@@ -685,6 +726,7 @@
   }
 
   function editTime(demandId, timeId) {
+    if (!requireModule("tempos")) return;
     if (!state.demands.some((entry) => entry.id === demandId)) return alert("Demanda não encontrada. Atualize a tela.");
     const item = timeId ? state.times.find((entry) => entry.id === timeId && entry.demanda_id === demandId) : null;
     if (timeId && !item) return alert("Registro de tempo não encontrado. Atualize a tela.");
@@ -721,6 +763,7 @@
   }
 
   function editFollowup(demandId, followupId) {
+    if (!requireModule("followups")) return;
     const item = followupId ? state.followups.find((entry) => entry.id === followupId && entry.demanda_id === demandId) : null;
     if (followupId && !item) return alert("Follow-up não encontrado.");
     const data = item || { status: "Pendente", proximo_em: iso(new Date()) };
@@ -773,6 +816,8 @@
         <label for="ass-cor">Cor do contratante</label><input id="ass-cor" name="cor" type="color" value="${esc(config.cor)}">
         <label for="ass-agenda-inicio">Grade: hora inicial (0 a 23)</label><input id="ass-agenda-inicio" name="agendaInicio" type="number" min="0" max="23" required value="${esc(startHour)}">
         <label for="ass-agenda-fim">Grade: hora final (1 a 24)</label><input id="ass-agenda-fim" name="agendaFim" type="number" min="1" max="24" required value="${esc(endHour)}">
+        <h3>Módulos da assessoria</h3>${executiveModules.map(([key, label]) => `<label><input type="checkbox" name="mod_${key}" ${flag(config, key) ? "checked" : ""} style="width:auto"> ${esc(label)}</label>`).join("")}
+        <h3>Módulos de atendimento</h3><p class="muted">O controle de atendimento oculta as telas, mas não restringe o acesso aos dados compartilhados.</p>${legacyModules.map(([key, label]) => `<label><input type="checkbox" name="mod_${key}" ${flag(config, key) ? "checked" : ""} style="width:auto"> ${esc(label)}</label>`).join("")}
         <h3>Administradores autorizados</h3><p class="muted">Somente administradores marcados e a superadmin podem acessar a assessoria.</p>
         ${admins.map((admin) => `<label><input type="checkbox" name="admin" value="${esc(admin.id)}" ${granted.has(admin.id) ? "checked" : ""} style="width:auto"> ${esc(admin.email || admin.id)}${admin.active ? "" : " (desativado)"}</label>`).join("") || "<p>Nenhum administrador cadastrado.</p>"}
         <p class="muted">A alteração de modalidade não remove os dados existentes.</p><button class="primary">Salvar</button></form>`);
@@ -791,7 +836,8 @@
           form.querySelector("button").disabled = true;
           await execute(db().rpc("salvar_config_assessoria", { p_tenant: tenantId,
             p_modalidade: values.get("modalidade"), p_cor: values.get("cor"),
-            p_modulos: { ...(config.modulos || {}), agendaInicio, agendaFim },
+            p_modulos: { ...(config.modulos || {}), agendaInicio, agendaFim,
+              ...Object.fromEntries([...executiveModules, ...legacyModules].map(([key]) => [key, values.get(`mod_${key}`) === "on"])) },
             p_conceder: [...selected].filter((id) => !granted.has(id)),
             p_revogar: admins.filter((admin) => granted.has(admin.id) && !selected.has(admin.id)).map((admin) => admin.id) }));
           closeM();
@@ -810,6 +856,7 @@
     reset,
     tenantChanged,
     generalCalendar,
+    legacyAllowed,
     configure,
     editDemand,
     openDemand,
@@ -820,6 +867,7 @@
     editContact,
     async uploadAttachment(event, id) {
       event.preventDefault();
+      if (!requireModule("demandas")) return;
       const form = event.target;
       const file = form.elements.namedItem("arquivo").files[0];
       if (!file) return alert("Selecione um arquivo.");
@@ -862,6 +910,7 @@
       } catch (error) { alert(`Não foi possível baixar o anexo: ${error.message}`); }
     },
     async deleteAttachment(id, index) {
+      if (!requireModule("demandas")) return;
       const file = attachmentDemand === id ? attachments[index] : null;
       if (!file) return alert("Anexo não encontrado. Atualize a demanda.");
       if (!confirm(`Excluir o anexo "${file.name}"?`)) return;
@@ -885,12 +934,16 @@
       if (!state || state.loading) await tenantChanged();
       if (!enabled()) return alert("Não foi possível abrir a assessoria desta empresa.");
       page = "Assessoria";
-      section = "Central de demandas";
+      section = can("demandas") ? "Central de demandas" : "Visão geral";
       render();
       await openDemand(id);
     },
     open() { page = "Assessoria"; section = "Visão geral"; render(); },
-    section(name) { section = name; demandFilter = ""; followupFilter = ""; tripFilter = ""; render(); },
+    section(name) {
+      const module = executiveModules.find(([, label]) => label === name);
+      if (name !== "Visão geral" && (!module || !requireModule(module[0]))) return;
+      section = name; demandFilter = ""; followupFilter = ""; tripFilter = ""; render();
+    },
     tripFilter(status) {
       if (status && !tripStatuses.includes(status)) return alert("Informe uma situação válida.");
       tripFilter = status;
@@ -898,6 +951,7 @@
     },
     async deleteCatalog(kind, id) {
       if (!Object.prototype.hasOwnProperty.call(catalogs, kind)) return alert("Tipo de cadastro inválido.");
+      if (!requireModule(kind === "trips" ? "viagens" : "contatos")) return;
       const catalog = catalogs[kind];
       const item = state[kind].find((entry) => entry.id === id);
       if (!item) return alert("Registro não encontrado. Atualize a tela.");
@@ -917,17 +971,18 @@
       render();
     },
     async deleteTime(demandId, timeId) {
+      if (!requireModule("tempos")) return;
       const item = state.times.find((entry) => entry.id === timeId && entry.demanda_id === demandId);
       if (!item) return alert("Registro de tempo não encontrado. Atualize a tela.");
       if (!confirm("Excluir este registro de tempo?")) return;
       const tenantId = state.tenantId;
       const request = generation;
-      const form = document.getElementById("ass-history-form");
+      const form = document.getElementById("ass-demand-details");
       try {
         await execute(db().from("assessoria_tempos").delete().eq("tenant_id", tenantId)
           .eq("id", item.id).eq("versao", item.versao).select("id").single());
         if (request !== generation || current() !== tenantId) return;
-        const reopen = form && document.getElementById("ass-history-form") === form;
+        const reopen = form && document.getElementById("ass-demand-details") === form;
         if (reopen) closeM();
         if (await refreshSaved() && reopen && request === generation && current() === tenantId) await openDemand(demandId);
       } catch (error) { alert(`Não foi possível excluir o tempo: ${saveError(error)}`); }
@@ -940,7 +995,7 @@
     },
     calendarDrag(event, index) {
       const entry = calendarEntries[index];
-      if (!entry?.start) return;
+      if (!entry?.start || !can("agenda") || !can(entry.kind === "Demanda" ? "demandas" : "followups")) return;
       draggedEntry = { entry, generation };
       event.dataTransfer.setData("text/plain", String(index));
       event.dataTransfer.effectAllowed = "move";
@@ -955,6 +1010,7 @@
       draggedEntry = null;
       if (dragGeneration !== generation || entry !== calendarEntries[Number(text)] ||
         !entry?.start || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+      if (!requireModule("agenda") || !requireModule(entry.kind === "Demanda" ? "demandas" : "followups")) return;
       const offset = event.clientY - event.currentTarget.getBoundingClientRect().top;
       const startMinutes = startHour * 60 + Math.round(offset / 18) * 15;
       if (startMinutes < 0 || startMinutes >= 1440) return alert("Selecione um horário válido.");
@@ -1005,6 +1061,7 @@
     },
     async addCategory(event) {
       event.preventDefault();
+      if (!requireModule("categorias")) return;
       const nome = new FormData(event.target).get("nome").trim();
       if (!nome) return alert("Informe o nome da categoria.");
       try {
@@ -1013,6 +1070,7 @@
       } catch (error) { alert(`Não foi possível adicionar a categoria: ${error.message}`); }
     },
     async renameCategory(id) {
+      if (!requireModule("categorias")) return;
       const item = state.categories.find((category) => category.id === id);
       if (!item) return alert("Categoria não encontrada.");
       const nome = prompt("Novo nome da categoria:", item.nome);
@@ -1024,6 +1082,7 @@
       } catch (error) { alert(`Não foi possível renomear a categoria: ${error.message}`); }
     },
     async deleteCategory(id) {
+      if (!requireModule("categorias")) return;
       const item = state.categories.find((category) => category.id === id);
       if (!item || !confirm(`Excluir a categoria "${item.nome}"? As demandas existentes manterão o nome.`)) return;
       try {
@@ -1032,6 +1091,7 @@
       } catch (error) { alert(`Não foi possível excluir a categoria: ${error.message}`); }
     },
     async deleteModel(id) {
+      if (!requireModule("checklists")) return;
       const model = state.models.find((item) => item.id === id);
       if (!model || !confirm(`Excluir o modelo "${model.nome}"? Os checklists existentes não serão alterados.`)) return;
       try {
@@ -1040,6 +1100,7 @@
       } catch (error) { alert(`Não foi possível excluir o modelo: ${error.message}`); }
     },
     async addStep(demandId) {
+      if (!requireModule("checklists")) return;
       const descricao = prompt("Descrição da etapa:");
       if (descricao === null) return;
       if (!descricao.trim() || descricao.trim().length > 500) return alert("Informe uma etapa de até 500 caracteres.");
@@ -1050,6 +1111,7 @@
       } catch (error) { alert(`Não foi possível adicionar a etapa: ${error.message}`); }
     },
     async editStep(demandId, id) {
+      if (!requireModule("checklists")) return;
       const step = state.checklist.find((item) => item.id === id && item.demanda_id === demandId);
       if (!step) return alert("Etapa não encontrada.");
       const descricao = prompt("Descrição da etapa:", step.descricao);
@@ -1063,6 +1125,7 @@
       } catch (error) { alert(`Não foi possível editar a etapa: ${error.message}`); }
     },
     async toggleStep(demandId, id, checked) {
+      if (!requireModule("checklists")) return;
       try {
         await execute(db().from("assessoria_checklist").update({ concluido: checked })
           .eq("tenant_id", state.tenantId).eq("id", id).select("id").single());
@@ -1075,6 +1138,7 @@
       }
     },
     async moveStep(demandId, id, direction) {
+      if (!requireModule("checklists")) return;
       try {
         await execute(db().rpc("mover_etapa_assessoria", { p_id: id, p_direcao: direction }));
         closeM();
@@ -1082,6 +1146,7 @@
       } catch (error) { alert(`Não foi possível reorganizar a etapa: ${error.message}`); }
     },
     async deleteStep(demandId, id) {
+      if (!requireModule("checklists")) return;
       if (!confirm("Excluir esta etapa do checklist?")) return;
       try {
         await execute(db().from("assessoria_checklist").delete().eq("tenant_id", state.tenantId).eq("id", id).select("id").single());
@@ -1098,7 +1163,16 @@
   nav.addEventListener("click", () => window.LMCAssessoria.open());
   $("nav").append(nav);
   render = function () {
+    updateLegacyNavigation();
     if (page === "Assessoria") renderAssessoria();
+    else if (legacyModules.some(([, label]) => label === page) &&
+      !(page === "Agenda" && superadmin()) && !legacyAllowed(legacyModules.find(([, label]) => label === page)[0])) {
+      $("view").innerHTML = state?.error
+        ? `<p role="alert">${esc(state.error)}</p><button type="button" onclick="LMCAssessoria.tenantChanged()">Tentar novamente</button>`
+        : `<p role="status">${state?.loading ? "Carregando configuração dos módulos…" : "Este módulo está desativado para o contratante."}</p>`;
+    } else if (page === "Visão geral" && !legacyAllowed("atServicos")) {
+      $("view").innerHTML = `<section class="hero"><div class="eyebrow">Espaço de trabalho</div><h1>${esc(window.LMCAuth.currentTenantName())}</h1><p class="muted">${state?.loading ? "Carregando configuração dos módulos…" : state?.error ? esc(state.error) : "Selecione um módulo disponível no menu."}</p></section>`;
+    }
     else previousRender();
   };
   if (current()) tenantChanged();

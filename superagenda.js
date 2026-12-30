@@ -166,14 +166,16 @@
   }
 
   function management() {
-    return `<details class="sa-management" ${managementOpen ? "open" : ""} ontoggle="LMCSuperAgenda.management(this.open)"><summary>Disponibilidade e gestão da empresa atual</summary>${originalAgenda()}</details>`;
+    const allowed = window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false;
+    return `<details class="sa-management" ${managementOpen ? "open" : ""} ontoggle="LMCSuperAgenda.management(this.open)"><summary>Disponibilidade e gestão da empresa atual</summary>${allowed ? originalAgenda() : '<p>A agenda de atendimento desta empresa está desativada. Os compromissos permanecem disponíveis para consulta na agenda geral.</p>'}</details>`;
   }
 
   function superAgenda() {
     if (tenant && tenant !== window.LMCAuth.currentTenantId()) reset();
     if (!companies && !loading && !error) load();
+    const allowed = window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false;
     const headingHtml = heading("Agenda", "Acompanhe os compromissos das empresas.",
-      btn("+ Novo agendamento", `eventEdit(-1,'${selectedDay}')`, "primary"));
+      allowed ? btn("+ Novo agendamento", `eventEdit(-1,'${selectedDay}')`, "primary") : "");
     const controls = `<div class="sa-toolbar"><div class="sa-period"><button type="button" onclick="LMCSuperAgenda.shift(-1)" aria-label="Período anterior">‹</button><b>${esc(date.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))}</b><button type="button" onclick="LMCSuperAgenda.shift(1)" aria-label="Próximo período">›</button><button type="button" onclick="LMCSuperAgenda.today()">Hoje</button></div>
       <div class="sa-views" aria-label="Visualização da agenda">${["Dia", "Semana", "Mês", "Lista"].map((name) => `<button type="button" aria-pressed="${name === view}" onclick="LMCSuperAgenda.view('${name}')">${name}</button>`).join("")}</div></div>`;
     if (loading) return headingHtml + controls + '<p role="status">Carregando agendas das empresas…</p>' + management();
@@ -185,7 +187,7 @@
       `<span><i style="background:${/^#[0-9a-f]{6}$/i.test(company.color || "") ? company.color : colors[companies.indexOf(company) % colors.length]}"></i>${esc(company.name)}</span>`).join("");
     const days = visibleDays();
     return headingHtml + `<section class="sa-calendar" aria-label="Agenda consolidada">${controls}
-      <div class="sa-filter"><label for="sa-company">Contratante</label><select id="sa-company" onchange="LMCSuperAgenda.filter(this.value)"><option value="">Todos</option>${options}</select><button type="button" onclick="LMCSuperAgenda.retry()">Atualizar</button></div><p class="sa-hint">Novos agendamentos são criados na empresa atual.</p>
+      <div class="sa-filter"><label for="sa-company">Contratante</label><select id="sa-company" onchange="LMCSuperAgenda.filter(this.value)"><option value="">Todos</option>${options}</select><button type="button" onclick="LMCSuperAgenda.retry()">Atualizar</button></div>${allowed ? '<p class="sa-hint">Novos agendamentos são criados na empresa atual.</p>' : ""}
       <div class="sa-legend">${legend}</div>${view === "Mês" ? month(days) : view === "Lista" ? list(days) : timeline(days)}
       </section>${management()}`;
   }
@@ -213,12 +215,12 @@
         window.LMCAssessoria.openFromGeneral(entry.event.demandId);
         return;
       }
-      if (entry.company.id === tenant) {
+      if (entry.company.id === tenant && window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false) {
         eventEdit(entry.index);
         return;
       }
       const event = entry.event;
-      show(`<h3>Detalhes do compromisso</h3><p><b>Contratante:</b> ${esc(entry.company.name)}</p><p><b>Cliente / compromisso:</b> ${esc(eventTitle(event))}</p><p><b>Data:</b> ${esc(event.date)} · ${esc(event.start)}${event.end ? ` – ${esc(event.end)}` : ""}</p><p><b>Serviço:</b> ${esc(event.service || event.kind)}</p><p><b>Situação:</b> ${esc(event.status)}</p><p>Para editar, selecione essa empresa nas abas superiores.</p>`);
+      show(`<h3>Detalhes do compromisso</h3><p><b>Contratante:</b> ${esc(entry.company.name)}</p><p><b>Cliente / compromisso:</b> ${esc(eventTitle(event))}</p><p><b>Data:</b> ${esc(event.date)} · ${esc(event.start)}${event.end ? ` – ${esc(event.end)}` : ""}</p><p><b>Serviço:</b> ${esc(event.service || event.kind)}</p><p><b>Situação:</b> ${esc(event.status)}</p><p>${entry.company.id === tenant ? "A agenda de atendimento desta empresa está desativada." : "Para editar, selecione essa empresa nas abas superiores."}</p>`);
     },
   };
   go = function (name) {
