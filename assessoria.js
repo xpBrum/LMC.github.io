@@ -16,6 +16,7 @@
   let attachments = [];
   let attachmentDemand = null;
   let demandView = 0;
+  let timeMonth = "";
 
   const attachmentTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp",
     "text/plain", "text/csv", "application/msword", "application/vnd.ms-excel",
@@ -45,6 +46,7 @@
     attachments = [];
     attachmentDemand = null;
     demandView++;
+    timeMonth = "";
     calendarCategory = "";
     calendarStatus = "";
     const nav = document.getElementById("assessoria-nav");
@@ -56,7 +58,7 @@
     const tenantId = current();
     if (!tenantId) return;
     const request = generation;
-    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], error: "" };
+    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], error: "" };
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = !superadmin();
     if (page === "Assessoria") render();
@@ -90,9 +92,10 @@
       fetchRows("assessoria_categorias", "nome", tenantId, request),
       fetchRows("assessoria_modelos", "nome", tenantId, request),
       fetchRows("assessoria_checklist", "posicao", tenantId, request),
+      fetchRows("assessoria_tempos", "data", tenantId, request, false),
     ]);
     if (request !== generation || tenantId !== current()) return;
-    [state.demands, state.followups, state.categories, state.models, state.checklist] = records;
+    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times] = records;
   }
 
   async function fetchRows(table, order, tenantId, request, ascending = true, demandId = null) {
@@ -158,6 +161,18 @@
       date.length === 10 ? { dateStyle: "short" } : { dateStyle: "short", timeStyle: "short" });
   }
 
+  function duration(minutes) {
+    return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}min`;
+  }
+
+  function timesForMonth(month) {
+    return state.times.filter((entry) => entry.data.startsWith(`${month}-`));
+  }
+
+  function hasUndatedTime() {
+    return state.demands.some((demand) => demand.minutos > 0);
+  }
+
   function dashboard() {
     const demands = state.demands;
     const today = iso(new Date());
@@ -185,8 +200,11 @@
     const deadlines = demands.filter((d) => d.prazo && !["Concluída", "Cancelada"].includes(d.status)
       && new Date(d.prazo).getTime() >= now)
       .sort((a, b) => new Date(a.prazo) - new Date(b.prazo));
+    const monthlyMinutes = timesForMonth(today.slice(0, 7)).reduce((total, entry) => total + entry.minutos, 0);
     return `<h3>Visão geral</h3><div class="grid">${tiles.map(([label, count, filter]) =>
-      `<button type="button" class="panel" onclick="LMCAssessoria.filter('${filter}')"><b>${esc(label)}</b><div class="metric">${count}</div></button>`).join("")}</div>
+      `<button type="button" class="panel" onclick="LMCAssessoria.filter('${filter}')"><b>${esc(label)}</b><div class="metric">${count}</div></button>`).join("")}
+      <button type="button" class="panel" onclick="LMCAssessoria.showTimeMonth()"><b>Horas trabalhadas no mês</b><div class="metric">${duration(monthlyMinutes)}</div></button></div>
+      ${hasUndatedTime() ? '<p class="note">Tempos anteriores sem data não estão incluídos nas horas mensais.</p>' : ""}
       <h3>Próximas atividades</h3>${upcoming.map((activity) =>
         `<div class="panel"><button type="button" onclick="LMCAssessoria.openDemand(${activity.id})">${esc(activity.label)}</button> · ${esc(activity.kind)} · ${esc(showDate(activity.day))}${activity.time ? ` ${esc(activity.time)}` : " · Sem horário"}</div>`).join("") || "<p>Nenhuma atividade futura.</p>"}
       <h3>Próximos prazos</h3>${deadlines.map((d) =>
@@ -216,6 +234,19 @@
       ${[["", "Todos"], ["hoje", "Hoje"], ["atrasados", "Atrasados"]].map(([key, label]) => `<option value="${key}"${key === followupFilter ? " selected" : ""}>${label}</option>`).join("")}</select>
       <div class="scroll"><table><thead><tr><th>Data</th><th>Responsável</th><th>Assunto</th><th>Situação</th><th>Demanda</th></tr></thead><tbody>${active.map((f) =>
       `<tr><td>${esc(showDate(f.proximo_em))}${f.horario ? ` ${esc(f.horario.slice(0, 5))}` : ""}</td><td>${value(f, "responsavel")}</td><td>${value(f, "assunto")}</td><td>${value(f, "status")}</td><td><button type="button" onclick="LMCAssessoria.openDemand(${f.demanda_id})">#${f.demanda_id}</button></td></tr>`).join("") || '<tr><td colspan="5">Nenhum follow-up cadastrado.</td></tr>'}</tbody></table></div>`;
+  }
+
+  function workTimes() {
+    if (!timeMonth) timeMonth = iso(new Date()).slice(0, 7);
+    const entries = timesForMonth(timeMonth).sort((a, b) => b.data.localeCompare(a.data) || a.id.localeCompare(b.id));
+    const total = entries.reduce((sum, entry) => sum + entry.minutos, 0);
+    return `<h3>Horas trabalhadas</h3><label for="ass-time-month">Mês</label><input id="ass-time-month" type="month" value="${esc(timeMonth)}" onchange="LMCAssessoria.timeMonth(this.value)">
+      <p><b>Total: ${duration(total)}</b></p><p class="muted">Registre o tempo na demanda correspondente.</p>
+      ${hasUndatedTime() ? '<p class="note">Tempos anteriores sem data não estão incluídos neste total.</p>' : ""}
+      <div class="scroll"><table><thead><tr><th>Data</th><th>Demanda</th><th>Descrição</th><th>Tempo</th></tr></thead><tbody>${entries.map((entry) => {
+        const demand = state.demands.find((item) => item.id === entry.demanda_id);
+        return `<tr><td>${esc(showDate(entry.data))}</td><td><button type="button" onclick="LMCAssessoria.openDemand(${entry.demanda_id})">${demand ? value(demand, "titulo") : `Demanda #${entry.demanda_id}`}</button></td><td>${value(entry, "descricao")}</td><td>${duration(entry.minutos)}</td></tr>`;
+      }).join("") || '<tr><td colspan="4">Nenhum tempo registrado neste mês.</td></tr>'}</tbody></table></div>`;
   }
 
   function calendar() {
@@ -324,10 +355,10 @@
     }
     const calendarName = window.LMCAuth.currentTenantName() === "Marco Anton" ? "Agenda do Marco — iCloud" : "Agenda do contratante — iCloud";
     $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a></div></div>
-      <p class="note">Versão inicial: anexos, lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
-      <div class="row">${["Visão geral", "Agenda operacional", "Central de demandas", "Follow-ups", "Categorias", "Checklists"].map((name) =>
+      <p class="note">Versão inicial: lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
+      <div class="row">${["Visão geral", "Agenda operacional", "Central de demandas", "Follow-ups", "Horas trabalhadas", "Categorias", "Checklists"].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
-      ${section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Categorias" ? categories() : models()}`;
+      ${section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : models()}`;
   }
 
   function categories() {
@@ -453,7 +484,7 @@
     const item = id ? state.demands.find((entry) => entry.id === id) : null;
     if (id && !item) return alert("Demanda não encontrada. Atualize a tela.");
     const data = item ? { ...item, recebido_em: localDateTime(item.recebido_em), prazo: localDateTime(item.prazo) }
-      : { recebido_em: localDateTime(new Date().toISOString()), prioridade: "Normal", status: "Recebida", minutos: 0 };
+      : { recebido_em: localDateTime(new Date().toISOString()), prioridade: "Normal", status: "Recebida", data_tempo: iso(new Date()) };
     if (!item && day) data.execucao_em = day;
     const categoryNames = state.categories.map((c) => c.nome);
     if (data.categoria && !categoryNames.includes(data.categoria)) categoryNames.push(data.categoria);
@@ -465,25 +496,35 @@
       ${field("prazo", "Prazo final", data, "datetime-local")}${field("execucao_em", "Data prevista de execução", data, "date")}
       ${field("inicio", "Início", data, "time")}${field("termino", "Término", data, "time")}
       ${select("status", "Situação", statuses, data.status)}${field("proxima_acao", "Próxima ação", data)}
-      ${textArea("observacoes", "Observações", data)}${field("minutos", "Tempo dedicado (minutos)", data, "number")}
+      ${textArea("observacoes", "Observações", data)}${item?.minutos > 0 ? field("minutos", "Tempo anterior sem data (minutos; não incluído no mês)", data, "number") : ""}
+      ${item ? "" : `${field("tempo_inicial", "Tempo dedicado inicial (minutos, opcional)", data, "number")}${field("data_tempo", "Data do tempo inicial", data, "date")}`}
       <button class="primary">Salvar</button></form>`);
     const form = $("form");
     form.onsubmit = async (event) => {
       event.preventDefault();
-      const f = Object.fromEntries(new FormData(form));
+      const { tempo_inicial, data_tempo, ...f } = Object.fromEntries(new FormData(form));
       if (!f.titulo.trim() || !f.recebido_em) return alert("Informe o título e a data de recebimento.");
-      if (!Number.isInteger(Number(f.minutos)) || Number(f.minutos) < 0) return alert("Informe o tempo em minutos, sem valores negativos.");
+      if (f.minutos !== undefined && (!/^\d+$/.test(f.minutos) || Number(f.minutos) > 2147483647)) return alert("Informe o tempo anterior em minutos, sem valores negativos.");
+      if (tempo_inicial) {
+        const day = new Date(`${data_tempo}T12:00:00`);
+        if (!/^[0-9]+$/.test(tempo_inicial) || Number(tempo_inicial) <= 0 || Number(tempo_inicial) > 2147483647 ||
+          !data_tempo || Number.isNaN(day.getTime()) || iso(day) !== data_tempo) {
+          return alert("Informe uma data válida e o tempo inicial em minutos inteiros maiores que zero.");
+        }
+      }
       if ((f.inicio || f.termino) && (!f.execucao_em || !f.inicio || !f.termino || f.inicio >= f.termino)) {
         return alert("Informe data e horários válidos de início e término.");
       }
       const row = { ...f, titulo: f.titulo.trim(), tenant_id: state.tenantId,
         recebido_em: new Date(f.recebido_em).toISOString(), prazo: f.prazo ? new Date(f.prazo).toISOString() : null,
         execucao_em: f.execucao_em || null, inicio: f.inicio || null, termino: f.termino || null,
-        minutos: Number(f.minutos), concluido_em: f.status === "Concluída" ? (item?.concluido_em || new Date().toISOString()) : null };
+        ...(f.minutos === undefined ? {} : { minutos: Number(f.minutos) }),
+        concluido_em: f.status === "Concluída" ? (item?.concluido_em || new Date().toISOString()) : null };
       try {
         form.querySelector("button").disabled = true;
         const table = db().from("assessoria_demandas");
         await execute(id ? table.update(row).eq("tenant_id", state.tenantId).eq("id", id).eq("versao", item.versao).select("id").single()
+          : tempo_inicial ? db().rpc("criar_demanda_assessoria_com_tempo", { p_dados: row, p_data: data_tempo, p_minutos: Number(tempo_inicial) })
           : table.insert(row).select("id").single());
         closeM();
         await refreshSaved();
@@ -510,10 +551,18 @@
       attachmentDemand = id;
       const list = state.followups.filter((f) => f.demanda_id === id);
       const checklist = state.checklist.filter((step) => step.demanda_id === id);
+      const times = state.times.filter((entry) => entry.demanda_id === id)
+        .sort((a, b) => b.data.localeCompare(a.data) || a.id.localeCompare(b.id));
       show(`<h3>Demanda #${id} · ${value(item, "titulo")}</h3>
         <p>${esc(statusLabel(item.status))}${isLate(item) ? " · Atrasada" : ""} · Prazo: ${esc(showDate(item.prazo))}</p>
         <p>${value(item, "descricao")}</p><p><b>Próxima ação:</b> ${value(item, "proxima_acao")}</p>
         <div class="row"><button type="button" onclick="LMCAssessoria.editDemand(${id})">Editar demanda</button><button type="button" onclick="LMCAssessoria.editFollowup(${id})">+ Follow-up</button></div>
+        <h3>Tempo dedicado</h3><p>Total registrado com data: ${duration(times.reduce((sum, entry) => sum + entry.minutos, 0))}</p>
+        ${item.minutos > 0 ? `<p class="note">Tempo anterior sem data: ${duration(item.minutos)}. Não incluído nas horas mensais.</p>` : ""}
+        ${times.map((entry) => `<div class="panel"><b>${esc(showDate(entry.data))} · ${duration(entry.minutos)}</b><p>${value(entry, "descricao")}</p>
+          <button type="button" onclick="LMCAssessoria.editTime(${id},'${entry.id}')">Editar</button>
+          <button type="button" class="danger" onclick="LMCAssessoria.deleteTime(${id},'${entry.id}')">Excluir</button></div>`).join("") || "<p>Nenhum tempo registrado com data.</p>"}
+        <button type="button" onclick="LMCAssessoria.editTime(${id})">+ Registrar tempo</button>
         <h3>Checklist</h3>${checklist.map((step, index) => `<div class="row panel">
           <label><input type="checkbox" style="width:auto" ${step.concluido ? "checked" : ""} onchange="LMCAssessoria.toggleStep(${id},'${step.id}',this.checked)"> ${value(step, "descricao")}</label>
           <button type="button" onclick="LMCAssessoria.editStep(${id},'${step.id}')">Editar</button>
@@ -539,6 +588,43 @@
         } catch (error) { alert(`Não foi possível registrar o histórico: ${error.message}`); }
       };
     } catch (error) { alert(`Não foi possível abrir a demanda: ${error.message}`); }
+  }
+
+  function editTime(demandId, timeId) {
+    if (!state.demands.some((entry) => entry.id === demandId)) return alert("Demanda não encontrada. Atualize a tela.");
+    const item = timeId ? state.times.find((entry) => entry.id === timeId && entry.demanda_id === demandId) : null;
+    if (timeId && !item) return alert("Registro de tempo não encontrado. Atualize a tela.");
+    const data = item || { data: iso(new Date()), minutos: "", descricao: "" };
+    const tenantId = state.tenantId;
+    const request = generation;
+    show(`<h3>${item ? "Editar" : "Registrar"} tempo · demanda #${demandId}</h3><form id="form">
+      ${field("data", "Data do trabalho", data, "date")}${field("minutos", "Tempo trabalhado (minutos)", data, "number")}
+      ${textArea("descricao", "Descrição", data)}<button class="primary">Salvar</button></form>`);
+    const form = $("form");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const day = new Date(`${values.data}T12:00:00`);
+      if (!values.data || Number.isNaN(day.getTime()) || iso(day) !== values.data) return alert("Informe uma data válida para o trabalho.");
+      if (!/^[0-9]+$/.test(values.minutos) || Number(values.minutos) <= 0 || Number(values.minutos) > 2147483647) {
+        return alert("Informe o tempo trabalhado em minutos inteiros maiores que zero.");
+      }
+      const row = { tenant_id: tenantId, demanda_id: demandId, data: values.data,
+        minutos: Number(values.minutos), descricao: values.descricao };
+      try {
+        form.querySelector("button").disabled = true;
+        const table = db().from("assessoria_tempos");
+        await execute(item ? table.update(row).eq("tenant_id", tenantId).eq("id", item.id).eq("versao", item.versao).select("id").single()
+          : table.insert(row).select("id").single());
+        if (request !== generation || current() !== tenantId) return;
+        const reopen = document.getElementById("form") === form;
+        if (reopen) closeM();
+        if (await refreshSaved() && reopen && request === generation && current() === tenantId) await openDemand(demandId);
+      } catch (error) {
+        alert(`Não foi possível salvar o tempo: ${saveError(error)}`);
+        form.querySelector("button").disabled = false;
+      }
+    };
   }
 
   function editFollowup(demandId, followupId) {
@@ -635,6 +721,7 @@
     editDemand,
     openDemand,
     editFollowup,
+    editTime,
     editModel,
     async uploadAttachment(event, id) {
       event.preventDefault();
@@ -709,6 +796,28 @@
     },
     open() { page = "Assessoria"; section = "Visão geral"; render(); },
     section(name) { section = name; demandFilter = ""; followupFilter = ""; render(); },
+    showTimeMonth() { timeMonth = iso(new Date()).slice(0, 7); section = "Horas trabalhadas"; render(); },
+    timeMonth(month) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { alert("Informe um mês válido."); render(); return; }
+      timeMonth = month;
+      render();
+    },
+    async deleteTime(demandId, timeId) {
+      const item = state.times.find((entry) => entry.id === timeId && entry.demanda_id === demandId);
+      if (!item) return alert("Registro de tempo não encontrado. Atualize a tela.");
+      if (!confirm("Excluir este registro de tempo?")) return;
+      const tenantId = state.tenantId;
+      const request = generation;
+      const form = document.getElementById("ass-history-form");
+      try {
+        await execute(db().from("assessoria_tempos").delete().eq("tenant_id", tenantId)
+          .eq("id", item.id).eq("versao", item.versao).select("id").single());
+        if (request !== generation || current() !== tenantId) return;
+        const reopen = form && document.getElementById("ass-history-form") === form;
+        if (reopen) closeM();
+        if (await refreshSaved() && reopen && request === generation && current() === tenantId) await openDemand(demandId);
+      } catch (error) { alert(`Não foi possível excluir o tempo: ${saveError(error)}`); }
+    },
     calendarMode(mode) { calendarMode = mode; render(); },
     calendarFilter(type, value) {
       if (type === "category") calendarCategory = value;

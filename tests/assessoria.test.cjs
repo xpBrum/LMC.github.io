@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], error = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], error = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
   const elements = new Map();
   const alerts = [];
   const operations = [];
@@ -27,6 +27,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     assessoria_modelos: [],
     assessoria_checklist: [],
     assessoria_historico: [],
+    assessoria_tempos: times,
   };
   const updates = [];
   class Query {
@@ -36,18 +37,26 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     order() { return this; }
     range(start, end) {
       return Promise.resolve({ data: records[this.name].filter((row) =>
-        this.filters.every(([key, value]) => row[key] === value)).slice(start, end + 1), error: null });
+        this.filters.every(([key, value]) => row[key] === value)).slice(start, end + 1).map((row) => ({ ...row })), error: null });
     }
     update(row) { this.patch = row; return this; }
     insert(row) {
       this.inserting = true;
+      if (this.name === "assessoria_tempos") Object.assign(row, { id: "00000000-0000-4000-8000-000000000401", versao: 0 });
       if (this.name !== "assessoria_historico" || !historyError) records[this.name].push(row);
+      this.inserted = row;
       return this;
     }
+    delete() { this.deleting = true; return this; }
     single() {
+      if (this.inserting) return Promise.resolve({ data: { id: this.inserted.id }, error: null });
       const row = records[this.name].find((item) => this.filters.every(([key, value]) => item[key] === value));
       if (!row) return Promise.resolve({ data: null, error: { code: "PGRST116", message: "Não encontrado" } });
       updates.push({ table: this.name, patch: this.patch, filters: this.filters });
+      if (this.deleting) {
+        records[this.name].splice(records[this.name].indexOf(row), 1);
+        return Promise.resolve({ data: { id: row.id }, error: null });
+      }
       Object.assign(row, this.patch, { versao: row.versao + 1 });
       return Promise.resolve({ data: { id: row.id }, error: null });
     }
@@ -59,7 +68,10 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   }
   const client = {
     from: (name) => new Query(name),
-    rpc: async () => ({ data: access, error: null }),
+    rpc: async (name, args) => {
+      if (name === "criar_demanda_assessoria_com_tempo") operations.push({ action: "rpc", name, args });
+      return { data: access, error: null };
+    },
     storage: { from: (bucket) => ({
       async list(tenantId, { search, offset, limit }) {
         if (storageError) return { data: null, error: storageError };
@@ -98,6 +110,11 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     $: element, page: "Visão geral", render() {}, console,
     alert(message) { alerts.push(message); }, confirm() { return true; },
     show(html) { modal = html; }, closeM() {},
+    FormData: class {
+      constructor(form) { this.values = form.testValues; }
+      [Symbol.iterator]() { return Object.entries(this.values)[Symbol.iterator](); }
+      get(name) { return this.values[name]; }
+    },
     TextEncoder, TextDecoder, Uint8Array, btoa, atob,
     Date: clock === null ? Date : class extends Date {
       constructor(...args) { super(...(args.length ? args : [clock])); }
@@ -220,6 +237,112 @@ test("próximas atividades incluem atividades em curso e sem horário, mas não 
   assert.match(activities, /Em curso/);
   assert.match(activities, /Sem hora/);
   assert.doesNotMatch(activities, /Encerrada hoje|Contato passado/);
+});
+
+test("horas mensais somam somente lançamentos do mês e abrem seus registros", async () => {
+  const app = setup({
+    clock: new Date(2026, 5, 15, 12).getTime(), access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "<Demanda>", status: "Recebida", minutos: 45 }],
+    times: [
+      { id: "a", tenant_id: "tenant", demanda_id: 1, data: "2026-06-01", minutos: 75, descricao: "<Reunião>" },
+      { id: "b", tenant_id: "tenant", demanda_id: 1, data: "2026-06-30", minutos: 40, descricao: "Final" },
+      { id: "c", tenant_id: "tenant", demanda_id: 1, data: "2026-05-31", minutos: 20, descricao: "Anterior" },
+      { id: "d", tenant_id: "tenant", demanda_id: 1, data: "2025-06-01", minutos: 100, descricao: "Ano anterior" },
+      { id: "e", tenant_id: "other", demanda_id: 1, data: "2026-06-01", minutos: 1000, descricao: "Outro contratante" },
+    ],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  assert.match(app.elements.get("view").innerHTML, /Horas trabalhadas no mês[\s\S]*1h 55min/);
+  assert.match(app.elements.get("view").innerHTML, /Tempos anteriores sem data/);
+  app.window.LMCAssessoria.showTimeMonth();
+  let html = app.elements.get("view").innerHTML;
+  assert.match(html, /Total: 1h 55min/);
+  assert.match(html, /&lt;Demanda&gt;/);
+  assert.match(html, /&lt;Reunião&gt;/);
+  assert.doesNotMatch(html, />Anterior<|Outro contratante|Ano anterior/);
+  app.window.LMCAssessoria.timeMonth("2026-05");
+  html = app.elements.get("view").innerHTML;
+  assert.match(html, /Total: 0h 20min/);
+  assert.match(html, /Anterior/);
+  app.window.LMCAssessoria.timeMonth("2026-13");
+  assert.match(app.alerts[0], /mês válido/);
+  assert.match(app.elements.get("view").innerHTML, /2026-05/);
+});
+
+test("cálculo mensal inclui lançamentos após a primeira página", async () => {
+  const times = Array.from({ length: 501 }, (_, index) =>
+    ({ id: String(index), tenant_id: "tenant", demanda_id: 1, data: "2026-06-01", minutos: 1, descricao: "" }));
+  const app = setup({ clock: new Date(2026, 5, 15, 12).getTime(), access: true,
+    config: { modalidade: "assessoria" }, times,
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Demanda", status: "Recebida" }] });
+  await tick();
+  app.window.LMCAssessoria.open();
+  assert.match(app.elements.get("view").innerHTML, /Horas trabalhadas no mês[\s\S]*8h 21min/);
+});
+
+test("registro de tempo exige data e minutos positivos, e suporta edição e exclusão", async () => {
+  const app = setup({
+    clock: new Date(2026, 5, 15, 12).getTime(), access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Demanda", status: "Recebida" }],
+  });
+  await tick();
+  app.window.LMCAssessoria.editTime(1);
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { data: "2026-02-30", minutos: "30", descricao: "Teste" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /data válida/);
+  form.testValues = { data: "2026-06-15", minutos: "0", descricao: "Teste" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /maiores que zero/);
+  form.testValues = { data: "2026-06-15", minutos: "90", descricao: "Reunião" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_tempos[0].minutos, 90);
+  assert.match(app.getModal(), /1h 30min/);
+  const id = app.records.assessoria_tempos[0].id;
+  app.window.LMCAssessoria.editTime(1, id);
+  form.testValues = { data: "2026-06-16", minutos: "45", descricao: "Retorno" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_tempos[0].minutos, 45);
+  assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 0));
+  assert.match(app.getModal(), /0h 45min/);
+  await app.window.LMCAssessoria.deleteTime(1, id);
+  assert.equal(app.records.assessoria_tempos.length, 0);
+  assert.match(app.getModal(), /Nenhum tempo registrado com data/);
+});
+
+test("nova demanda envia tempo inicial e data na mesma operação", async () => {
+  const app = setup({ clock: new Date(2026, 5, 15, 12).getTime(), access: true, config: { modalidade: "assessoria" } });
+  await tick();
+  app.window.LMCAssessoria.editDemand();
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: "Nova demanda", recebido_em: "2026-06-15T12:00", solicitante: "", area: "", canal: "",
+    categoria: "", descricao: "", prioridade: "Normal", prazo: "", execucao_em: "", inicio: "", termino: "",
+    status: "Recebida", proxima_acao: "", observacoes: "", tempo_inicial: "45", data_tempo: "2026-06-15" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.operations[0].name, "criar_demanda_assessoria_com_tempo");
+  assert.equal(app.operations[0].args.p_data, "2026-06-15");
+  assert.equal(app.operations[0].args.p_minutos, 45);
+  assert.equal(app.operations[0].args.p_dados.titulo, "Nova demanda");
+  assert.equal("tempo_inicial" in app.operations[0].args.p_dados, false);
+});
+
+test("edição concorrente de tempo não substitui registro atualizado", async () => {
+  const times = [{ id: "time-1", tenant_id: "tenant", demanda_id: 1, data: "2026-06-15", minutos: 10, descricao: "", versao: 0 }];
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, times,
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Demanda", status: "Recebida" }] });
+  await tick();
+  app.window.LMCAssessoria.editTime(1, "time-1");
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { data: "2026-06-15", minutos: "30", descricao: "" };
+  times[0].versao = 1;
+  times[0].minutos = 20;
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(times[0].minutos, 20);
+  assert.match(app.alerts[0], /alterado ou removido/);
 });
 
 test("anexos privados são vinculados à demanda, escapados e baixados com URL curta", async () => {
