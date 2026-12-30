@@ -386,6 +386,7 @@
     app.setData(data.data);
     document.body.classList.add("lmc-authenticated");
     renderAuthBar();
+    window.LMCAssessoria?.tenantChanged();
     app.render();
     window.LMCNotifications.start(client, session.user.id);
   }
@@ -700,6 +701,7 @@
     settingsMessage = "";
     settingsTab = "clientes";
     window.LMCSuperAgenda?.reset();
+    window.LMCAssessoria?.reset();
     window.LMCNotifications.stop();
     document.getElementById("lmc-company-tabs")?.remove();
     mediaPaths.clear();
@@ -934,5 +936,8 @@
     isSuperadmin: () => profile?.role === "superadmin",
     currentTenantId: () => tenantId,
     loadAgendaCompanies,
+    currentTenantName: () => tenantName,
+    assessoriaClient: () => client,
+    listManagement: () => invokeAccessFunction({ action: "list-management" }),
   };
 })();

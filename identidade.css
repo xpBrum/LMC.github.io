@@ -46,6 +46,7 @@ aside {
 .brand small { display: none; }
 nav label { color: var(--plum); font-weight: 700; }
 nav button { display: flex; align-items: center; gap: 10px; color: var(--ink); }
+nav button[hidden] { display: none; }
 nav button svg { flex: 0 0 19px; width: 19px; height: 19px; }
 nav button.active {
   background: #c9c5d5;
