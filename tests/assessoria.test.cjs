@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], routines = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
   const elements = new Map();
   const alerts = [];
   const operations = [];
@@ -32,6 +32,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     assessoria_tempos: times,
     assessoria_viagens: trips,
     assessoria_contatos: contacts,
+    assessoria_rotinas: routines,
   };
   const updates = [];
   class Query {
@@ -46,7 +47,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     update(row) { this.patch = row; return this; }
     insert(row) {
       this.inserting = true;
-      if (["assessoria_tempos", "assessoria_viagens", "assessoria_contatos"].includes(this.name)) {
+      if (["assessoria_tempos", "assessoria_viagens", "assessoria_contatos", "assessoria_rotinas"].includes(this.name)) {
         Object.assign(row, { id: "00000000-0000-4000-8000-000000000401", versao: 0 });
       }
       if (this.name !== "assessoria_historico" || !historyError) records[this.name].push(row);
@@ -445,17 +446,21 @@ test("indicador de viagens abre somente viagens em planejamento", async () => {
   assert.match(html, />Confirmada<\/td>/);
 });
 
-test("viagens e contatos após a primeira página permanecem disponíveis", async () => {
+test("viagens, contatos e rotinas após a primeira página permanecem disponíveis", async () => {
   const trips = Array.from({ length: 501 }, (_, index) =>
     ({ id: String(index), tenant_id: "tenant", titulo: `Viagem ${index}`, status: "Em planejamento" }));
   const contacts = Array.from({ length: 501 }, (_, index) =>
     ({ id: String(index), tenant_id: "tenant", nome: `Contato ${index}` }));
-  const app = setup({ access: true, config: { modalidade: "assessoria" }, trips, contacts });
+  const routines = Array.from({ length: 501 }, (_, index) =>
+    ({ id: String(index), tenant_id: "tenant", titulo: `Rotina ${index}`, status: "Ativa", frequencia: "Mensal" }));
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, trips, contacts, routines });
   await tick();
   app.window.LMCAssessoria.open();
   assert.match(app.elements.get("view").innerHTML, /Viagens em planejamento[\s\S]*metric">501/);
   app.window.LMCAssessoria.section("Contatos");
   assert.match(app.elements.get("view").innerHTML, /Contato 500/);
+  app.window.LMCAssessoria.section("Rotinas administrativas");
+  assert.match(app.elements.get("view").innerHTML, /Rotina 500/);
 });
 
 test("viagens validam período e permitem criar, editar e excluir", async () => {
@@ -482,6 +487,56 @@ test("viagens validam período e permitem criar, editar e excluir", async () => 
   assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 0));
   await app.window.LMCAssessoria.deleteCatalog("trips", id);
   assert.equal(app.records.assessoria_viagens.length, 0);
+});
+
+test("rotinas administrativas validam dados e permitem criar, editar e excluir", async () => {
+  const app = setup({ access: true, config: { modalidade: "assessoria" } });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Rotinas administrativas");
+  assert.match(app.elements.get("view").innerHTML, /não geram atividades nem lembretes automáticos/);
+  app.window.LMCAssessoria.editRoutine();
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: " ", descricao: "", frequencia: "Mensal", proxima_em: "2026-02-30", status: "Ativa", observacoes: "" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /título/);
+  form.testValues.titulo = "<Revisão>";
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /data válida/);
+  form.testValues.proxima_em = "2026-03-01";
+  await form.onsubmit({ preventDefault() {} });
+  const id = app.records.assessoria_rotinas[0].id;
+  assert.match(app.elements.get("view").innerHTML, /&lt;Revisão&gt;/);
+  app.window.LMCAssessoria.editRoutine(id);
+  form.testValues.status = "Pausada";
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_rotinas[0].status, "Pausada");
+  assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 0));
+  await app.window.LMCAssessoria.deleteCatalog("routines", id);
+  assert.equal(app.records.assessoria_rotinas.length, 0);
+});
+
+test("rotinas desativadas ficam ocultas e alterações concorrentes são recusadas", async () => {
+  const routines = [{ id: "routine-1", tenant_id: "tenant", titulo: "Original", descricao: "", frequencia: "Semanal",
+    proxima_em: null, status: "Ativa", observacoes: "", versao: 0 }];
+  const disabled = setup({ access: true, config: { modalidade: "assessoria", modulos: { rotinas: false } }, routines });
+  await tick();
+  disabled.window.LMCAssessoria.open();
+  assert.doesNotMatch(disabled.elements.get("view").innerHTML, />Rotinas administrativas</);
+  disabled.window.LMCAssessoria.editRoutine("routine-1");
+  assert.match(disabled.alerts.pop(), /desativado/);
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, routines });
+  await tick();
+  app.window.LMCAssessoria.editRoutine("routine-1");
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: "Alteração antiga", descricao: "", frequencia: "Semanal", proxima_em: "", status: "Ativa", observacoes: "" };
+  routines[0].versao = 1;
+  routines[0].titulo = "Alteração concorrente";
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(routines[0].titulo, "Alteração concorrente");
+  assert.match(app.alerts.pop(), /alterado ou removido/);
 });
 
 test("contatos são escapados e edição concorrente não sobrescreve alterações", async () => {

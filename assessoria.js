@@ -5,9 +5,11 @@
   const followupStatuses = ["Pendente", "Contato realizado", "Aguardando retorno", "Respondido",
     "Reprogramado", "Concluído", "Cancelado"];
   const tripStatuses = ["Em planejamento", "Confirmada", "Em andamento", "Concluída", "Cancelada"];
+  const routineFrequencies = ["Diária", "Semanal", "Quinzenal", "Mensal", "Trimestral", "Anual", "Sob demanda"];
+  const routineStatuses = ["Ativa", "Pausada", "Concluída"];
   const executiveModules = [
     ["agenda", "Agenda operacional"], ["demandas", "Central de demandas"], ["followups", "Follow-ups"],
-    ["viagens", "Viagens"], ["tempos", "Horas trabalhadas"], ["categorias", "Categorias"],
+    ["viagens", "Viagens"], ["rotinas", "Rotinas administrativas"], ["tempos", "Horas trabalhadas"], ["categorias", "Categorias"],
     ["checklists", "Checklists"], ["contatos", "Contatos"], ["icloud", "Acesso ao iCloud"],
   ];
   const legacyModules = [
@@ -85,7 +87,7 @@
     const tenantId = current();
     if (!tenantId) return;
     const request = generation;
-    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], error: "" };
+    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], routines: [], error: "" };
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = !superadmin();
     render();
@@ -122,9 +124,10 @@
       fetchRows("assessoria_tempos", "data", tenantId, request, false),
       fetchRows("assessoria_viagens", "titulo", tenantId, request),
       fetchRows("assessoria_contatos", "nome", tenantId, request),
+      fetchRows("assessoria_rotinas", "titulo", tenantId, request),
     ]);
     if (request !== generation || tenantId !== current()) return;
-    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times, state.trips, state.contacts] = records;
+    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times, state.trips, state.contacts, state.routines] = records;
   }
 
   async function fetchRows(table, order, tenantId, request, ascending = true, demandId = null) {
@@ -305,6 +308,13 @@
         `<tr><td>${value(contact, "nome")}</td><td>${value(contact, "empresa")}</td><td>${value(contact, "cargo")}</td><td>${value(contact, "telefone")}</td><td>${value(contact, "email")}</td><td><button type="button" onclick="LMCAssessoria.editContact('${contact.id}')">Editar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteCatalog('contacts','${contact.id}')">Excluir</button></td></tr>`).join("") || '<tr><td colspan="6">Nenhum contato cadastrado.</td></tr>'}</tbody></table></div>`;
   }
 
+  function routines() {
+    return `<div class="row between"><h3>Rotinas administrativas</h3><button type="button" class="primary" onclick="LMCAssessoria.editRoutine()">+ Rotina</button></div>
+      <p class="muted">A frequência e a próxima execução são referências preenchidas manualmente; não geram atividades nem lembretes automáticos.</p>
+      <div class="scroll"><table><thead><tr><th>Rotina</th><th>Frequência</th><th>Próxima execução</th><th>Situação</th><th></th></tr></thead><tbody>${state.routines.map((routine) =>
+        `<tr><td>${value(routine, "titulo")}</td><td>${value(routine, "frequencia")}</td><td>${esc(showDate(routine.proxima_em))}</td><td>${value(routine, "status")}</td><td><button type="button" onclick="LMCAssessoria.editRoutine('${routine.id}')">Editar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteCatalog('routines','${routine.id}')">Excluir</button></td></tr>`).join("") || '<tr><td colspan="5">Nenhuma rotina cadastrada.</td></tr>'}</tbody></table></div>`;
+  }
+
   function calendar() {
     if (!calendarDay) calendarDay = iso(new Date());
     const selected = new Date(`${calendarDay}T12:00:00`);
@@ -417,7 +427,7 @@
       <p class="note">Versão inicial: lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
       <div class="row">${["Visão geral", ...executiveModules.filter(([key]) => key !== "icloud" && can(key)).map(([, label]) => label)].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
-      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : models()}`;
+      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : models()}`;
   }
 
   function categories() {
@@ -495,8 +505,9 @@
   }
 
   const catalogs = {
-    trips: { table: "assessoria_viagens", label: "viagem", title: "titulo" },
-    contacts: { table: "assessoria_contatos", label: "contato", title: "nome" },
+    trips: { table: "assessoria_viagens", label: "viagem", title: "titulo", module: "viagens" },
+    contacts: { table: "assessoria_contatos", label: "contato", title: "nome", module: "contatos" },
+    routines: { table: "assessoria_rotinas", label: "rotina", title: "titulo", module: "rotinas" },
   };
 
   async function saveCatalog(kind, item, row, form, tenantId, request) {
@@ -562,6 +573,33 @@
       const nome = values.nome.trim();
       if (!nome || Array.from(nome).length > 300) return alert("Informe um nome de até 300 caracteres.");
       await saveCatalog("contacts", item, { ...values, tenant_id: tenantId, nome }, form, tenantId, request);
+    };
+  }
+
+  function editRoutine(id) {
+    if (!requireModule("rotinas")) return;
+    const item = id ? state.routines.find((routine) => routine.id === id) : null;
+    if (id && !item) return alert("Rotina não encontrada. Atualize a tela.");
+    const data = item || { frequencia: "Sob demanda", status: "Ativa" };
+    const tenantId = state.tenantId;
+    const request = generation;
+    show(`<h3>${item ? "Editar" : "Nova"} rotina</h3><form id="form">
+      ${field("titulo", "Título", data)}${textArea("descricao", "Descrição", data)}
+      ${select("frequencia", "Frequência", routineFrequencies, data.frequencia)}
+      ${field("proxima_em", "Próxima execução", data, "date")}${select("status", "Situação", routineStatuses, data.status)}
+      ${textArea("observacoes", "Observações", data)}<button class="primary">Salvar</button></form>`);
+    const form = $("form");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const titulo = values.titulo.trim();
+      if (!titulo || Array.from(titulo).length > 300) return alert("Informe um título de até 300 caracteres.");
+      if (values.proxima_em && !validDay(values.proxima_em)) return alert("Informe uma data válida para a próxima execução.");
+      if (!routineFrequencies.includes(values.frequencia) || !routineStatuses.includes(values.status)) {
+        return alert("Informe frequência e situação válidas.");
+      }
+      await saveCatalog("routines", item, { ...values, tenant_id: tenantId, titulo, proxima_em: values.proxima_em || null },
+        form, tenantId, request);
     };
   }
 
@@ -865,6 +903,7 @@
     editModel,
     editTrip,
     editContact,
+    editRoutine,
     async uploadAttachment(event, id) {
       event.preventDefault();
       if (!requireModule("demandas")) return;
@@ -951,8 +990,8 @@
     },
     async deleteCatalog(kind, id) {
       if (!Object.prototype.hasOwnProperty.call(catalogs, kind)) return alert("Tipo de cadastro inválido.");
-      if (!requireModule(kind === "trips" ? "viagens" : "contatos")) return;
       const catalog = catalogs[kind];
+      if (!requireModule(catalog.module)) return;
       const item = state[kind].find((entry) => entry.id === id);
       if (!item) return alert("Registro não encontrado. Atualize a tela.");
       if (!confirm(`Excluir ${catalog.label} "${item[catalog.title]}"?`)) return;
