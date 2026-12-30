@@ -10,6 +10,8 @@ function setup() {
   let dialogOpen = false;
   let confirmed = true;
   let tenantDataError = null;
+  let agendaData = {};
+  const agendaRequests = [];
   let loadedTenant;
   let renderedData;
   let tenants = [];
@@ -59,15 +61,20 @@ function setup() {
       getSession: async () => ({ data: { session: { user: { id: "user" } } } }),
     },
     from(table) {
+      let selection;
+      let tenant;
       const query = {
-        select() { return this; },
-        eq(key, value) { if (table === "tenant_data") loadedTenant = value; return this; },
+        select(value) { selection = value; return this; },
+        eq(key, value) { if (table === "tenant_data") { loadedTenant = value; tenant = value; } return this; },
         order: async () => ({ data: tenants, error: null }),
         maybeSingle: async () => ({ data: profile, error: null }),
-        single: async () => ({
-          data: { data: { clinic: {}, media: [], docs: [] } },
-          error: tenantDataError,
-        }),
+        single: async () => {
+          if (selection === "events:data->events") {
+            agendaRequests.push(tenant);
+            return { data: { events: agendaData[tenant] || [] }, error: tenantDataError };
+          }
+          return { data: { data: { clinic: {}, media: [], docs: [] } }, error: tenantDataError };
+        },
       };
       return query;
     },
@@ -100,6 +107,8 @@ function setup() {
     setDialogOpen: (value) => { dialogOpen = value; },
     setConfirmed: (value) => { confirmed = value; },
     setTenantDataError: (value) => { tenantDataError = value; },
+    setAgendaData: (value) => { agendaData = value; },
+    agendaRequests,
     getLoadedTenant: () => loadedTenant,
     getRenderedData: () => renderedData,
     start: () => window.LMCAuth.start({
@@ -114,6 +123,21 @@ const companyA = { id: "a", name: "Empresa A", active: true };
 const companyB = { id: "b", name: "Empresa B", active: true };
 const inactive = { id: "c", name: "Empresa C", active: false };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("agenda consolidada busca somente eventos das outras empresas ativas e informa falhas", async () => {
+  const app = setup();
+  await assert.rejects(app.window.LMCAuth.loadAgendaCompanies(), /apenas para a superadmin/);
+  app.setTenants([personal, companyA, companyB, inactive]);
+  app.setAgendaData({ b: [{ client: "Cliente B" }] });
+  await app.start();
+  const result = await app.window.LMCAuth.loadAgendaCompanies();
+  assert.deepEqual(app.agendaRequests, ["b"]);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].events, null);
+  assert.equal(result[1].events[0].client, "Cliente B");
+  app.setTenantDataError(new Error("conexão indisponível"));
+  await assert.rejects(app.window.LMCAuth.loadAgendaCompanies(), /Empresa B: conexão indisponível/);
+});
 
 test("superadmin abre empresa ativa e vê abas sem cadastro pessoal ou empresa desativada", async () => {
   const app = setup();

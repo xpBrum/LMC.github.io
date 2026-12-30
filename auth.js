@@ -699,6 +699,7 @@
     tenantName = undefined;
     settingsMessage = "";
     settingsTab = "clientes";
+    window.LMCSuperAgenda?.reset();
     window.LMCNotifications.stop();
     document.getElementById("lmc-company-tabs")?.remove();
     mediaPaths.clear();
@@ -904,11 +905,34 @@
     }
   }
 
+  async function loadAgendaCompanies() {
+    if (profile?.role !== "superadmin" || !tenantId) {
+      throw new Error("A agenda consolidada está disponível apenas para a superadmin.");
+    }
+    const currentId = tenantId;
+    const companies = tenantList.filter((item) => item.active !== false);
+    if (!companies.some((item) => item.id === currentId)) {
+      companies.unshift({ id: currentId, name: tenantName });
+    }
+    return Promise.all(companies.map(async (company) => {
+      if (company.id === currentId) return { id: company.id, name: company.name, events: null };
+      const { data, error } = await client.from("tenant_data")
+        .select("events:data->events").eq("tenant_id", company.id).single();
+      if (error) throw new Error(`Não foi possível carregar a agenda de ${company.name}: ${error.message}`);
+      if (!data || (data.events != null && !Array.isArray(data.events))) {
+        throw new Error(`Dados de agenda inválidos para ${company.name}.`);
+      }
+      return { id: company.id, name: company.name, events: data.events || [] };
+    }));
+  }
+
   window.LMCAuth = {
     start: initialize,
     save: saveState,
     renderSettings,
     renderCompanies,
     isSuperadmin: () => profile?.role === "superadmin",
+    currentTenantId: () => tenantId,
+    loadAgendaCompanies,
   };
 })();

@@ -1,0 +1,90 @@
+.sa-calendar {
+  margin-top: 20px;
+  padding: 22px;
+  border: 1px solid #e3e1e4;
+  border-radius: 12px;
+  background: #fafafa;
+  color: #242328;
+}
+
+.sa-toolbar, .sa-period, .sa-views, .sa-filter, .sa-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sa-toolbar { justify-content: space-between; gap: 16px; }
+.sa-period b { min-width: 150px; text-align: center; text-transform: capitalize; }
+.sa-period button, .sa-views button {
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+}
+.sa-views button[aria-pressed="true"] { background: #eae8eb; font-weight: 700; }
+.sa-filter { margin-top: 22px; }
+.sa-filter label { margin: 0; font-size: 14px; }
+.sa-filter select { flex: 1; min-width: 180px; margin: 0; border-radius: 24px; background: transparent; }
+.sa-hint { margin: 8px 0 0; color: #625e70; font-size: 12px; }
+.sa-legend { margin: 24px 0 20px; color: #625e70; font-size: 13px; }
+.sa-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sa-legend i { width: 10px; height: 10px; border-radius: 50%; }
+.sa-scroll { overflow-x: auto; }
+.sa-timeline {
+  display: grid;
+  grid-template-columns: 58px repeat(var(--day-count), minmax(110px, 1fr));
+  min-width: 830px;
+}
+.sa-timeline.sa-single { min-width: 250px; grid-template-columns: 58px minmax(190px, 1fr); }
+.sa-day-heading {
+  padding: 8px 2px 16px;
+  border: 0;
+  background: transparent;
+  color: #242328;
+  font-size: 17px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+.sa-hours { position: relative; color: #777; font-size: 13px; }
+.sa-hours span { position: absolute; transform: translateY(-45%); }
+.sa-day-column {
+  position: relative;
+  border-left: 1px solid #d5d5d5;
+  background: repeating-linear-gradient(to bottom, #d5d5d5 0, #d5d5d5 1px, transparent 1px, transparent 72px);
+}
+.sa-event {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  overflow: hidden;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--event-color);
+  color: white;
+  text-align: left;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.sa-event:hover { background: var(--event-color); filter: brightness(.9); }
+.sa-event strong { color: inherit; font-size: 13px; font-weight: 600; }
+.sa-event span, .sa-event small { font-size: 12px; }
+.sa-day-column .sa-event { position: absolute; z-index: 1; }
+.sa-month { display: grid; grid-template-columns: repeat(7, minmax(110px, 1fr)); min-width: 770px; }
+.sa-month > b { padding: 8px; text-align: center; }
+.sa-month-day { min-height: 110px; padding: 4px; border: 1px solid #e2e2e2; }
+.sa-month-day > button:not(.sa-event) { border: 0; background: transparent; }
+.sa-month-day .sa-event { width: 100%; margin-top: 3px; }
+.sa-list-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.sa-list-row time { min-width: 90px; }
+.sa-list-row .sa-event { flex: 1; }
+.sa-empty { padding: 20px 0; }
+.sa-management { margin-top: 20px; }
+.sa-management > summary { cursor: pointer; font-weight: 700; }
+
+@media (max-width: 600px) {
+  .sa-calendar { padding: 14px; }
+  .sa-toolbar { align-items: flex-start; }
+  .sa-filter select { flex-basis: 100%; }
+}

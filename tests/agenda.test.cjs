@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
 
-function loadApp() {
+function loadApp(options = {}) {
   const html = fs.readFileSync(path.join(__dirname, "..", "LMC.html"), "utf8");
   const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)]
     .map((match) => match[1]).filter((script) => script.trim());
@@ -24,13 +24,16 @@ function loadApp() {
       return elements.get(id);
     },
   };
-  const window = { LMCAuth: { start() {}, save() {}, isSuperadmin: () => true } };
+  const window = { LMCAuth: { start() {}, save() {}, isSuperadmin: () => true, ...options.auth } };
   class FormData {
     constructor(form) { this.values = form.values; }
     [Symbol.iterator]() { return Object.entries(this.values)[Symbol.iterator](); }
   }
   const context = vm.createContext({ document, window, FormData, crypto: {}, console, alert() {} });
   for (const script of scripts) vm.runInContext(script, context);
+  if (options.superAgenda) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "superagenda.js"), "utf8"), context);
+  }
   return { context, elements };
 }
 
@@ -116,4 +119,82 @@ test("menu mantém os nomes e usa ícones monocromáticos acessíveis", () => {
 test("banner institucional fica na área comum autenticada", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "LMC.html"), "utf8");
   assert.match(html, /<main>[\s\S]*id="lmc-auth-bar"[\s\S]*class="lmc-banner"[\s\S]*src="banner\.jpeg"[\s\S]*id="view"[\s\S]*<\/main>/);
+});
+
+test("agenda consolidada filtra empresas, navega e preserva edição da empresa atual", async () => {
+  const companies = [
+    { id: "a", name: "Empresa A", events: null },
+    { id: "b", name: "Empresa B", events: [
+      { date: "2026-06-02", start: "09:30", end: "10:30", client: "<Visitante>", status: "Confirmado" },
+      { date: "2026-06-06", start: "07:00", end: "08:00", client: "Sábado" },
+      { date: "2026-06-02", start: "10:30", end: "11:00", client: "Cancelado", status: "Cancelado" },
+    ] },
+  ];
+  const { context, elements } = loadApp({
+    superAgenda: true,
+    auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => companies },
+  });
+  vm.runInContext(`D.events = [{date:'2026-06-02', start:'09:00', end:'10:00', client:'Atual'}];
+    pick('2026-06-02'); go('Agenda')`, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  let html = elements.get("view").innerHTML;
+  assert.match(html, /Empresa A/);
+  assert.match(html, /Empresa B/);
+  assert.match(html, /&lt;Visitante&gt;/);
+  assert.match(html, /Sábado/);
+  assert.doesNotMatch(html, />Cancelado</);
+  assert.match(html, /left:calc\(50%/);
+  vm.runInContext("window.LMCSuperAgenda.filter('b')", context);
+  html = elements.get("view").innerHTML;
+  assert.doesNotMatch(html.split("</section>")[0], />Atual</);
+  assert.match(html, /&lt;Visitante&gt;/);
+  vm.runInContext("window.LMCSuperAgenda.open(0)", context);
+  assert.match(elements.get("modal").innerHTML, /selecione essa empresa/);
+  assert.match(elements.get("modal").innerHTML, /&lt;Visitante&gt;/);
+  vm.runInContext("$('form').service={}; $('form').start={}; $('form').duration={}; $('form').end={}", context);
+  vm.runInContext("window.LMCSuperAgenda.filter('a'); window.LMCSuperAgenda.open(0)", context);
+  assert.match(elements.get("modal").innerHTML, /Editar registro/);
+  assert.match(elements.get("modal").innerHTML, /Atual/);
+  vm.runInContext("window.LMCSuperAgenda.filter('b')", context);
+  vm.runInContext("window.LMCSuperAgenda.view('Mês'); window.LMCSuperAgenda.shift(1)", context);
+  assert.equal(vm.runInContext("selectedDay", context), "2026-07-01");
+  vm.runInContext("window.LMCSuperAgenda.view('Lista'); window.LMCSuperAgenda.shift(-1)", context);
+  assert.match(elements.get("view").innerHTML, /&lt;Visitante&gt;/);
+});
+
+test("falha de carregamento é visível e a agenda de administrador não muda", async () => {
+  const broken = loadApp({
+    superAgenda: true,
+    auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => { throw new Error("Falha de rede"); } },
+  });
+  vm.runInContext("go('Agenda')", broken.context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(broken.elements.get("view").innerHTML, /Falha de rede/);
+  assert.match(broken.elements.get("view").innerHTML, /Tentar novamente/);
+  assert.match(broken.elements.get("view").innerHTML, /Disponibilidade semanal/);
+  const admin = loadApp({ superAgenda: true, auth: { isSuperadmin: () => false } });
+  vm.runInContext("go('Agenda')", admin.context);
+  assert.match(admin.elements.get("view").innerHTML, /Horários disponíveis/);
+  assert.doesNotMatch(admin.elements.get("view").innerHTML, /Contratante/);
+});
+
+test("resposta antiga não substitui agenda após troca de empresa", async () => {
+  let current = "a";
+  const pending = [];
+  const { context, elements } = loadApp({
+    superAgenda: true,
+    auth: {
+      currentTenantId: () => current,
+      loadAgendaCompanies: () => new Promise((resolve) => pending.push(resolve)),
+    },
+  });
+  vm.runInContext("go('Agenda')", context);
+  current = "b";
+  vm.runInContext("render()", context);
+  pending[1]([{ id: "b", name: "Nova empresa", events: null }]);
+  await new Promise((resolve) => setImmediate(resolve));
+  pending[0]([{ id: "a", name: "Dados antigos", events: null }]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(elements.get("view").innerHTML, /Nova empresa/);
+  assert.doesNotMatch(elements.get("view").innerHTML, /Dados antigos/);
 });
