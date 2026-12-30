@@ -10,7 +10,7 @@
   const executiveModules = [
     ["agenda", "Agenda operacional"], ["demandas", "Central de demandas"], ["followups", "Follow-ups"],
     ["viagens", "Viagens"], ["rotinas", "Rotinas administrativas"], ["tempos", "Horas trabalhadas"], ["categorias", "Categorias"],
-    ["checklists", "Checklists"], ["contatos", "Contatos"], ["icloud", "Acesso ao iCloud"],
+    ["checklists", "Checklists"], ["contatos", "Contatos"], ["manual", "Manual do contratante"], ["icloud", "Acesso ao iCloud"],
   ];
   const legacyModules = [
     ["atAgenda", "Agenda"], ["atClientes", "Clientes"], ["atLeads", "Leads"],
@@ -87,7 +87,7 @@
     const tenantId = current();
     if (!tenantId) return;
     const request = generation;
-    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], routines: [], error: "" };
+    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], routines: [], manualSections: [], error: "" };
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = !superadmin();
     render();
@@ -125,9 +125,10 @@
       fetchRows("assessoria_viagens", "titulo", tenantId, request),
       fetchRows("assessoria_contatos", "nome", tenantId, request),
       fetchRows("assessoria_rotinas", "titulo", tenantId, request),
+      fetchRows("assessoria_manual", "titulo", tenantId, request),
     ]);
     if (request !== generation || tenantId !== current()) return;
-    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times, state.trips, state.contacts, state.routines] = records;
+    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times, state.trips, state.contacts, state.routines, state.manualSections] = records;
   }
 
   async function fetchRows(table, order, tenantId, request, ascending = true, demandId = null) {
@@ -315,6 +316,14 @@
         `<tr><td>${value(routine, "titulo")}</td><td>${value(routine, "frequencia")}</td><td>${esc(showDate(routine.proxima_em))}</td><td>${value(routine, "status")}</td><td><button type="button" onclick="LMCAssessoria.editRoutine('${routine.id}')">Editar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteCatalog('routines','${routine.id}')">Excluir</button></td></tr>`).join("") || '<tr><td colspan="5">Nenhuma rotina cadastrada.</td></tr>'}</tbody></table></div>`;
   }
 
+  function manual() {
+    return `<div class="row between"><h3>Manual do contratante</h3><button type="button" class="primary" onclick="LMCAssessoria.editManualSection()">+ Seção</button></div>
+      <p class="muted">Registre orientações e informações em texto, organizadas por seção. Não armazene senhas.</p>
+      ${state.manualSections.map((item) => `<article class="panel"><div class="row between"><h3>${value(item, "titulo")}</h3>
+        <div><button type="button" onclick="LMCAssessoria.editManualSection('${item.id}')">Editar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteCatalog('manualSections','${item.id}')">Excluir</button></div></div>
+        <p class="text">${value(item, "conteudo")}</p></article>`).join("") || "<p>Nenhuma seção cadastrada.</p>"}`;
+  }
+
   function calendar() {
     if (!calendarDay) calendarDay = iso(new Date());
     const selected = new Date(`${calendarDay}T12:00:00`);
@@ -427,7 +436,7 @@
       <p class="note">Versão inicial: lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
       <div class="row">${["Visão geral", ...executiveModules.filter(([key]) => key !== "icloud" && can(key)).map(([, label]) => label)].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
-      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : models()}`;
+      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : section === "Manual do contratante" ? manual() : models()}`;
   }
 
   function categories() {
@@ -508,6 +517,7 @@
     trips: { table: "assessoria_viagens", label: "viagem", title: "titulo", module: "viagens" },
     contacts: { table: "assessoria_contatos", label: "contato", title: "nome", module: "contatos" },
     routines: { table: "assessoria_rotinas", label: "rotina", title: "titulo", module: "rotinas" },
+    manualSections: { table: "assessoria_manual", label: "seção do manual", title: "titulo", module: "manual" },
   };
 
   async function saveCatalog(kind, item, row, form, tenantId, request) {
@@ -600,6 +610,27 @@
       }
       await saveCatalog("routines", item, { ...values, tenant_id: tenantId, titulo, proxima_em: values.proxima_em || null },
         form, tenantId, request);
+    };
+  }
+
+  function editManualSection(id) {
+    if (!requireModule("manual")) return;
+    const item = id ? state.manualSections.find((section) => section.id === id) : null;
+    if (id && !item) return alert("Seção não encontrada. Atualize a tela.");
+    const tenantId = state.tenantId;
+    const request = generation;
+    show(`<h3>${item ? "Editar" : "Nova"} seção do manual</h3><form id="form">
+      ${field("titulo", "Título", item || {})}${textArea("conteudo", "Conteúdo", item || {})}
+      <p class="muted">Não armazene senhas.</p><button class="primary">Salvar</button></form>`);
+    const form = $("form");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const titulo = values.titulo.trim();
+      const conteudo = values.conteudo.trim();
+      if (!titulo || Array.from(titulo).length > 300) return alert("Informe um título de até 300 caracteres.");
+      if (!conteudo || Array.from(conteudo).length > 20000) return alert("Informe conteúdo de até 20.000 caracteres.");
+      await saveCatalog("manualSections", item, { tenant_id: tenantId, titulo, conteudo }, form, tenantId, request);
     };
   }
 
@@ -904,6 +935,7 @@
     editTrip,
     editContact,
     editRoutine,
+    editManualSection,
     async uploadAttachment(event, id) {
       event.preventDefault();
       if (!requireModule("demandas")) return;

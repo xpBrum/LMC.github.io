@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], routines = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], routines = [], manualSections = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
   const elements = new Map();
   const alerts = [];
   const operations = [];
@@ -33,6 +33,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     assessoria_viagens: trips,
     assessoria_contatos: contacts,
     assessoria_rotinas: routines,
+    assessoria_manual: manualSections,
   };
   const updates = [];
   class Query {
@@ -47,7 +48,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     update(row) { this.patch = row; return this; }
     insert(row) {
       this.inserting = true;
-      if (["assessoria_tempos", "assessoria_viagens", "assessoria_contatos", "assessoria_rotinas"].includes(this.name)) {
+      if (["assessoria_tempos", "assessoria_viagens", "assessoria_contatos", "assessoria_rotinas", "assessoria_manual"].includes(this.name)) {
         Object.assign(row, { id: "00000000-0000-4000-8000-000000000401", versao: 0 });
       }
       if (this.name !== "assessoria_historico" || !historyError) records[this.name].push(row);
@@ -446,14 +447,16 @@ test("indicador de viagens abre somente viagens em planejamento", async () => {
   assert.match(html, />Confirmada<\/td>/);
 });
 
-test("viagens, contatos e rotinas após a primeira página permanecem disponíveis", async () => {
+test("cadastros após a primeira página permanecem disponíveis", async () => {
   const trips = Array.from({ length: 501 }, (_, index) =>
     ({ id: String(index), tenant_id: "tenant", titulo: `Viagem ${index}`, status: "Em planejamento" }));
   const contacts = Array.from({ length: 501 }, (_, index) =>
     ({ id: String(index), tenant_id: "tenant", nome: `Contato ${index}` }));
   const routines = Array.from({ length: 501 }, (_, index) =>
     ({ id: String(index), tenant_id: "tenant", titulo: `Rotina ${index}`, status: "Ativa", frequencia: "Mensal" }));
-  const app = setup({ access: true, config: { modalidade: "assessoria" }, trips, contacts, routines });
+  const manualSections = Array.from({ length: 501 }, (_, index) =>
+    ({ id: String(index), tenant_id: "tenant", titulo: `Seção ${index}`, conteudo: "Texto" }));
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, trips, contacts, routines, manualSections });
   await tick();
   app.window.LMCAssessoria.open();
   assert.match(app.elements.get("view").innerHTML, /Viagens em planejamento[\s\S]*metric">501/);
@@ -461,6 +464,8 @@ test("viagens, contatos e rotinas após a primeira página permanecem disponíve
   assert.match(app.elements.get("view").innerHTML, /Contato 500/);
   app.window.LMCAssessoria.section("Rotinas administrativas");
   assert.match(app.elements.get("view").innerHTML, /Rotina 500/);
+  app.window.LMCAssessoria.section("Manual do contratante");
+  assert.match(app.elements.get("view").innerHTML, /Seção 500/);
 });
 
 test("viagens validam período e permitem criar, editar e excluir", async () => {
@@ -536,6 +541,59 @@ test("rotinas desativadas ficam ocultas e alterações concorrentes são recusad
   routines[0].titulo = "Alteração concorrente";
   await form.onsubmit({ preventDefault() {} });
   assert.equal(routines[0].titulo, "Alteração concorrente");
+  assert.match(app.alerts.pop(), /alterado ou removido/);
+});
+
+test("manual permite criar, consultar, editar e excluir seções em texto", async () => {
+  const app = setup({ access: true, config: { modalidade: "assessoria" } });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Manual do contratante");
+  app.window.LMCAssessoria.editManualSection();
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: " ", conteudo: "Texto" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /título/);
+  form.testValues = { titulo: "Instruções", conteudo: " " };
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /conteúdo/);
+  form.testValues.conteudo = "x".repeat(20001);
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /20.000/);
+  form.testValues = { titulo: "<Nome>", conteudo: "Linha 1\n<script>alert(1)</script>" };
+  await form.onsubmit({ preventDefault() {} });
+  const id = app.records.assessoria_manual[0].id;
+  assert.match(app.elements.get("view").innerHTML, /&lt;Nome&gt;/);
+  assert.match(app.elements.get("view").innerHTML, /Linha 1\n&lt;script&gt;/);
+  assert.doesNotMatch(app.elements.get("view").innerHTML, /<script>/);
+  app.window.LMCAssessoria.editManualSection(id);
+  form.testValues.conteudo = "Texto atualizado";
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_manual[0].conteudo, "Texto atualizado");
+  assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 0));
+  await app.window.LMCAssessoria.deleteCatalog("manualSections", id);
+  assert.equal(app.records.assessoria_manual.length, 0);
+});
+
+test("manual desativado fica oculto e edição concorrente não sobrescreve conteúdo", async () => {
+  const manualSections = [{ id: "section-1", tenant_id: "tenant", titulo: "Seção", conteudo: "Original", versao: 0 }];
+  const disabled = setup({ access: true, config: { modalidade: "assessoria", modulos: { manual: false } }, manualSections });
+  await tick();
+  disabled.window.LMCAssessoria.open();
+  assert.doesNotMatch(disabled.elements.get("view").innerHTML, />Manual do contratante</);
+  disabled.window.LMCAssessoria.editManualSection("section-1");
+  assert.match(disabled.alerts.pop(), /desativado/);
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, manualSections });
+  await tick();
+  app.window.LMCAssessoria.editManualSection("section-1");
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: "Seção", conteudo: "Edição antiga" };
+  manualSections[0].versao = 1;
+  manualSections[0].conteudo = "Edição concorrente";
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(manualSections[0].conteudo, "Edição concorrente");
   assert.match(app.alerts.pop(), /alterado ou removido/);
 });
 
