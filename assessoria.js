@@ -51,7 +51,7 @@
     || config.modulos[key] === true;
   const can = (key) => !!enabled() && flag(state.config, key);
   const requireModule = (key) => can(key) || (alert("Este módulo está desativado para o contratante."), false);
-  const legacyAllowed = (key) => !!state && !state.loading && !state.error &&
+  const legacyAllowed = (key) => !!state && !state.loading &&
     (!state.config || (state.config.modalidade !== "assessoria" && flag(state.config, key)));
 
   function updateLegacyNavigation() {
@@ -94,10 +94,10 @@
         db().from("assessoria_config").select("*").eq("tenant_id", tenantId).maybeSingle(),
         db().rpc("pode_acessar_assessoria", { p_tenant: tenantId }),
       ]);
-      if (config.error) throw config.error;
-      if (access.error) throw access.error;
       if (request !== generation || current() !== tenantId) return;
+      if (config.error) throw config.error;
       state.config = config.data;
+      if (access.error) throw access.error;
       state.access = access.data === true;
       if (nav) nav.hidden = !(superadmin() || enabled());
       if (enabled()) await loadData(request);
@@ -1174,6 +1174,9 @@
       $("view").innerHTML = `<section class="hero"><div class="eyebrow">Espaço de trabalho</div><h1>${esc(window.LMCAuth.currentTenantName())}</h1><p class="muted">${state?.loading ? "Carregando configuração dos módulos…" : state?.error ? esc(state.error) : "Selecione um módulo disponível no menu."}</p></section>`;
     }
     else previousRender();
+    if (page !== "Assessoria" && state?.error) {
+      $("view").insertAdjacentHTML("afterbegin", `<div class="note" role="alert">${esc(state.error)} <button type="button" onclick="LMCAssessoria.tenantChanged()">Tentar novamente</button></div>`);
+    }
   };
   if (current()) tenantChanged();
 })();

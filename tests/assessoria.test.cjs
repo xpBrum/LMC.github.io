@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], error = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
   const elements = new Map();
   const alerts = [];
   const operations = [];
@@ -13,6 +13,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     if (!elements.has(id)) elements.set(id, {
       id, hidden: false, innerHTML: "", textContent: "",
       append(child) { elements.set(child.id, child); },
+      insertAdjacentHTML(_position, html) { this.innerHTML = html + this.innerHTML; },
       addEventListener(_name, fn) { this.click = fn; },
       click() {},
       querySelectorAll() { return []; },
@@ -75,7 +76,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     from: (name) => new Query(name),
     rpc: async (name, args) => {
       if (["criar_demanda_assessoria_com_tempo", "salvar_config_assessoria"].includes(name)) operations.push({ action: "rpc", name, args });
-      return { data: access, error: null };
+      return { data: access, error: accessError };
     },
     storage: { from: (bucket) => ({
       async list(tenantId, { search, offset, limit }) {
@@ -113,7 +114,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   };
   const context = vm.createContext({
     window, document: { createElement: () => element("new"), getElementById: element },
-    $: element, page: "Visão geral", render() {}, console,
+    $: element, page: "Visão geral", render() { element("view").innerHTML = "<p>Conteúdo de atendimento</p>"; }, console,
     alert(message) { alerts.push(message); }, confirm() { return true; },
     show(html) { modal = html; }, closeM() {},
     FormData: class {
@@ -220,6 +221,24 @@ test("falha ao carregar é informada à superadmin", async () => {
   app.window.LMCAssessoria.open();
   assert.match(app.elements.get("view").innerHTML, /rede indisponível/);
   assert.match(app.elements.get("view").innerHTML, /Tentar novamente/);
+});
+
+test("falha na configuração preserva atendimento e mostra aviso com nova tentativa", async () => {
+  const app = setup({ superadmin: true, error: { message: "configuração indisponível" } });
+  await tick();
+  assert.equal(app.window.LMCAssessoria.legacyAllowed("atClientes"), true);
+  assert.match(app.elements.get("view").innerHTML, /Conteúdo de atendimento/);
+  assert.match(app.elements.get("view").innerHTML, /configuração indisponível/);
+  assert.match(app.elements.get("view").innerHTML, /Tentar novamente/);
+});
+
+test("falha no acesso à assessoria preserva flags de atendimento já carregadas", async () => {
+  const app = setup({ superadmin: true, config: { modalidade: "integrada", modulos: { atClientes: false } },
+    accessError: { message: "permissão indisponível" } });
+  await tick();
+  assert.equal(app.window.LMCAssessoria.legacyAllowed("atClientes"), false);
+  assert.equal(app.window.LMCAssessoria.legacyAllowed("atAgenda"), true);
+  assert.match(app.elements.get("view").innerHTML, /permissão indisponível/);
 });
 
 test("agenda mostra demanda e follow-up vinculados sem inventar horários", async () => {

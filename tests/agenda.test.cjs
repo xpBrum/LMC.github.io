@@ -196,6 +196,21 @@ test("falha de carregamento é visível e a agenda de administrador não muda", 
   assert.doesNotMatch(admin.elements.get("view").innerHTML, /Contratante/);
 });
 
+test("agenda consolidada preserva atendimento se a assessoria falhar", async () => {
+  const { context, elements } = loadApp({
+    superAgenda: true,
+    auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => [{ id: "a", name: "Empresa A", events: null }] },
+    executive: { generalCalendar: async () => { throw new Error("Assessoria indisponível"); } },
+  });
+  vm.runInContext(`D.events = [{date:'2026-06-02', start:'09:00', end:'10:00', client:'Atual'}];
+    pick('2026-06-02'); go('Agenda')`, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  const html = elements.get("view").innerHTML;
+  assert.match(html, /Atual/);
+  assert.match(html, /Assessoria indisponível/);
+  assert.match(html, /compromissos de atendimento continuam disponíveis/);
+});
+
 test("resposta antiga não substitui agenda após troca de empresa", async () => {
   let current = "a";
   const pending = [];

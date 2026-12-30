@@ -5,6 +5,7 @@
   let companies = null;
   let loading = false;
   let error = "";
+  let executiveError = "";
   let generation = 0;
   let tenant = "";
   let filter = "";
@@ -17,6 +18,7 @@
     companies = null;
     loading = false;
     error = "";
+    executiveError = "";
     tenant = "";
     filter = "";
     entries = [];
@@ -29,14 +31,18 @@
     tenant = current;
     loading = true;
     error = "";
+    executiveError = "";
     try {
-      const [result, executive] = await Promise.all([
+      const executiveRequest = window.LMCAssessoria?.generalCalendar
+        ? window.LMCAssessoria.generalCalendar()
+        : Promise.resolve({ events: [], colors: {} });
+      const [result, executiveResult] = await Promise.all([
         window.LMCAuth.loadAgendaCompanies(),
-        window.LMCAssessoria?.generalCalendar
-          ? window.LMCAssessoria.generalCalendar()
-          : Promise.resolve({ events: [], colors: {} }),
+        executiveRequest.then((data) => ({ data }), (reason) => ({ error: reason })),
       ]);
       if (request !== generation || current !== window.LMCAuth.currentTenantId()) return;
+      const executive = executiveResult.data || { events: [], colors: {} };
+      if (executiveResult.error) executiveError = executiveResult.error.message || String(executiveResult.error);
       companies = result.map((company) => ({
         ...company,
         color: executive.colors[company.id],
@@ -187,6 +193,7 @@
       `<span><i style="background:${/^#[0-9a-f]{6}$/i.test(company.color || "") ? company.color : colors[companies.indexOf(company) % colors.length]}"></i>${esc(company.name)}</span>`).join("");
     const days = visibleDays();
     return headingHtml + `<section class="sa-calendar" aria-label="Agenda consolidada">${controls}
+      ${executiveError ? `<p role="alert">Não foi possível carregar as atividades da assessoria: ${esc(executiveError)}. Os compromissos de atendimento continuam disponíveis.</p>` : ""}
       <div class="sa-filter"><label for="sa-company">Contratante</label><select id="sa-company" onchange="LMCSuperAgenda.filter(this.value)"><option value="">Todos</option>${options}</select><button type="button" onclick="LMCSuperAgenda.retry()">Atualizar</button></div>${allowed ? '<p class="sa-hint">Novos agendamentos são criados na empresa atual.</p>' : ""}
       <div class="sa-legend">${legend}</div>${view === "Mês" ? month(days) : view === "Lista" ? list(days) : timeline(days)}
       </section>${management()}`;
