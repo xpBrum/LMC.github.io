@@ -4,6 +4,7 @@
     "Aguardando contratante", "Aguardando aprovação", "Aguardando pagamento", "Concluída", "Cancelada"];
   const followupStatuses = ["Pendente", "Contato realizado", "Aguardando retorno", "Respondido",
     "Reprogramado", "Concluído", "Cancelado"];
+  const tripStatuses = ["Em planejamento", "Confirmada", "Em andamento", "Concluída", "Cancelada"];
   let state;
   let generation = 0;
   let section = "Visão geral";
@@ -47,6 +48,7 @@
     attachmentDemand = null;
     demandView++;
     timeMonth = "";
+    tripFilter = "";
     calendarCategory = "";
     calendarStatus = "";
     const nav = document.getElementById("assessoria-nav");
@@ -58,7 +60,7 @@
     const tenantId = current();
     if (!tenantId) return;
     const request = generation;
-    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], error: "" };
+    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], error: "" };
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = !superadmin();
     if (page === "Assessoria") render();
@@ -93,9 +95,11 @@
       fetchRows("assessoria_modelos", "nome", tenantId, request),
       fetchRows("assessoria_checklist", "posicao", tenantId, request),
       fetchRows("assessoria_tempos", "data", tenantId, request, false),
+      fetchRows("assessoria_viagens", "titulo", tenantId, request),
+      fetchRows("assessoria_contatos", "nome", tenantId, request),
     ]);
     if (request !== generation || tenantId !== current()) return;
-    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times] = records;
+    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times, state.trips, state.contacts] = records;
   }
 
   async function fetchRows(table, order, tenantId, request, ascending = true, demandId = null) {
@@ -161,6 +165,12 @@
       date.length === 10 ? { dateStyle: "short" } : { dateStyle: "short", timeStyle: "short" });
   }
 
+  function validDay(value) {
+    if (!value) return false;
+    const date = new Date(`${value}T12:00:00`);
+    return !Number.isNaN(date.getTime()) && iso(date) === value;
+  }
+
   function duration(minutes) {
     return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}min`;
   }
@@ -188,6 +198,7 @@
       ["Aguardando aprovação", demands.filter((d) => d.status === "Aguardando aprovação").length, "Aguardando aprovação"],
       ["Follow-ups do dia", state.followups.filter((f) => f.proximo_em === today && !["Concluído", "Cancelado"].includes(f.status)).length, "followups-hoje"],
       ["Follow-ups atrasados", delayed.length, "followups-atrasados"],
+      ["Viagens em planejamento", state.trips.filter((trip) => trip.status === "Em planejamento").length, "viagens-planejamento"],
     ];
     const upcoming = [
       ...demands.filter((d) => d.execucao_em >= today && !["Concluída", "Cancelada"].includes(d.status))
@@ -213,6 +224,7 @@
 
   let demandFilter = "";
   let followupFilter = "";
+  let tripFilter = "";
   function demands() {
     const shown = state.demands.filter((d) => !demandFilter ||
       (demandFilter === "atrasada" ? isLate(d) : d.status === demandFilter));
@@ -247,6 +259,20 @@
         const demand = state.demands.find((item) => item.id === entry.demanda_id);
         return `<tr><td>${esc(showDate(entry.data))}</td><td><button type="button" onclick="LMCAssessoria.openDemand(${entry.demanda_id})">${demand ? value(demand, "titulo") : `Demanda #${entry.demanda_id}`}</button></td><td>${value(entry, "descricao")}</td><td>${duration(entry.minutos)}</td></tr>`;
       }).join("") || '<tr><td colspan="4">Nenhum tempo registrado neste mês.</td></tr>'}</tbody></table></div>`;
+  }
+
+  function trips() {
+    const shown = state.trips.filter((trip) => !tripFilter || trip.status === tripFilter);
+    return `<div class="row between"><h3>Viagens</h3><button type="button" class="primary" onclick="LMCAssessoria.editTrip()">+ Viagem</button></div>
+      <label for="ass-trip-filter">Situação</label><select id="ass-trip-filter" onchange="LMCAssessoria.tripFilter(this.value)"><option value="">Todas</option>${options(tripStatuses, tripFilter)}</select>
+      <div class="scroll"><table><thead><tr><th>Viagem</th><th>Destino</th><th>Período</th><th>Situação</th><th></th></tr></thead><tbody>${shown.map((trip) =>
+        `<tr><td>${value(trip, "titulo")}</td><td>${value(trip, "destino")}</td><td>${esc(showDate(trip.data_inicio))} – ${esc(showDate(trip.data_fim))}</td><td>${value(trip, "status")}</td><td><button type="button" onclick="LMCAssessoria.editTrip('${trip.id}')">Editar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteCatalog('trips','${trip.id}')">Excluir</button></td></tr>`).join("") || '<tr><td colspan="5">Nenhuma viagem encontrada.</td></tr>'}</tbody></table></div>`;
+  }
+
+  function contacts() {
+    return `<div class="row between"><h3>Contatos</h3><button type="button" class="primary" onclick="LMCAssessoria.editContact()">+ Contato</button></div>
+      <div class="scroll"><table><thead><tr><th>Nome</th><th>Empresa</th><th>Cargo</th><th>Telefone</th><th>E-mail</th><th></th></tr></thead><tbody>${state.contacts.map((contact) =>
+        `<tr><td>${value(contact, "nome")}</td><td>${value(contact, "empresa")}</td><td>${value(contact, "cargo")}</td><td>${value(contact, "telefone")}</td><td>${value(contact, "email")}</td><td><button type="button" onclick="LMCAssessoria.editContact('${contact.id}')">Editar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteCatalog('contacts','${contact.id}')">Excluir</button></td></tr>`).join("") || '<tr><td colspan="6">Nenhum contato cadastrado.</td></tr>'}</tbody></table></div>`;
   }
 
   function calendar() {
@@ -356,9 +382,9 @@
     const calendarName = window.LMCAuth.currentTenantName() === "Marco Anton" ? "Agenda do Marco — iCloud" : "Agenda do contratante — iCloud";
     $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a></div></div>
       <p class="note">Versão inicial: lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
-      <div class="row">${["Visão geral", "Agenda operacional", "Central de demandas", "Follow-ups", "Horas trabalhadas", "Categorias", "Checklists"].map((name) =>
+      <div class="row">${["Visão geral", "Agenda operacional", "Central de demandas", "Follow-ups", "Viagens", "Horas trabalhadas", "Categorias", "Checklists", "Contatos"].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
-      ${section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : models()}`;
+      ${section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : models()}`;
   }
 
   function categories() {
@@ -434,6 +460,75 @@
       : error.message;
   }
 
+  const catalogs = {
+    trips: { table: "assessoria_viagens", label: "viagem", title: "titulo" },
+    contacts: { table: "assessoria_contatos", label: "contato", title: "nome" },
+  };
+
+  async function saveCatalog(kind, item, row, form, tenantId, request) {
+    const catalog = catalogs[kind];
+    if (request !== generation || current() !== tenantId) return alert("A empresa mudou. Reabra o formulário.");
+    try {
+      form.querySelector("button").disabled = true;
+      const table = db().from(catalog.table);
+      await execute(item ? table.update(row).eq("tenant_id", tenantId).eq("id", item.id).eq("versao", item.versao).select("id").single()
+        : table.insert(row).select("id").single());
+      if (request !== generation || current() !== tenantId) return;
+      if (document.getElementById("form") === form) closeM();
+      await refreshSaved();
+    } catch (error) {
+      alert(`Não foi possível salvar ${catalog.label}: ${saveError(error)}`);
+      form.querySelector("button").disabled = false;
+    }
+  }
+
+  function editTrip(id) {
+    const item = id ? state.trips.find((trip) => trip.id === id) : null;
+    if (id && !item) return alert("Viagem não encontrada. Atualize a tela.");
+    const data = item || { status: "Em planejamento" };
+    const tenantId = state.tenantId;
+    const request = generation;
+    show(`<h3>${item ? "Editar" : "Nova"} viagem</h3><form id="form">
+      ${field("titulo", "Título", data)}${field("destino", "Destino", data)}
+      ${field("data_inicio", "Data de início", data, "date")}${field("data_fim", "Data de término", data, "date")}
+      ${select("status", "Situação", tripStatuses, data.status)}${textArea("observacoes", "Observações", data)}
+      <button class="primary">Salvar</button></form>`);
+    const form = $("form");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const titulo = values.titulo.trim();
+      if (!titulo || Array.from(titulo).length > 300) return alert("Informe um título de até 300 caracteres.");
+      if ((values.data_inicio && !validDay(values.data_inicio)) || (values.data_fim && !validDay(values.data_fim)) ||
+        (values.data_inicio && values.data_fim && values.data_fim < values.data_inicio)) {
+        return alert("Informe datas válidas; o término não pode anteceder o início.");
+      }
+      if (!tripStatuses.includes(values.status)) return alert("Informe uma situação válida.");
+      await saveCatalog("trips", item, { ...values, tenant_id: tenantId, titulo,
+        data_inicio: values.data_inicio || null, data_fim: values.data_fim || null }, form, tenantId, request);
+    };
+  }
+
+  function editContact(id) {
+    const item = id ? state.contacts.find((contact) => contact.id === id) : null;
+    if (id && !item) return alert("Contato não encontrado. Atualize a tela.");
+    const data = item || {};
+    const tenantId = state.tenantId;
+    const request = generation;
+    show(`<h3>${item ? "Editar" : "Novo"} contato</h3><form id="form">
+      ${field("nome", "Nome", data)}${field("empresa", "Empresa", data)}${field("cargo", "Cargo", data)}
+      ${field("telefone", "Telefone", data, "tel")}${field("email", "E-mail", data, "email")}
+      ${textArea("observacoes", "Observações", data)}<button class="primary">Salvar</button></form>`);
+    const form = $("form");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const nome = values.nome.trim();
+      if (!nome || Array.from(nome).length > 300) return alert("Informe um nome de até 300 caracteres.");
+      await saveCatalog("contacts", item, { ...values, tenant_id: tenantId, nome }, form, tenantId, request);
+    };
+  }
+
   function localDateTime(value) {
     if (!value) return "";
     const date = new Date(value);
@@ -506,9 +601,8 @@
       if (!f.titulo.trim() || !f.recebido_em) return alert("Informe o título e a data de recebimento.");
       if (f.minutos !== undefined && (!/^\d+$/.test(f.minutos) || Number(f.minutos) > 2147483647)) return alert("Informe o tempo anterior em minutos, sem valores negativos.");
       if (tempo_inicial) {
-        const day = new Date(`${data_tempo}T12:00:00`);
         if (!/^[0-9]+$/.test(tempo_inicial) || Number(tempo_inicial) <= 0 || Number(tempo_inicial) > 2147483647 ||
-          !data_tempo || Number.isNaN(day.getTime()) || iso(day) !== data_tempo) {
+          !validDay(data_tempo)) {
           return alert("Informe uma data válida e o tempo inicial em minutos inteiros maiores que zero.");
         }
       }
@@ -604,8 +698,7 @@
     form.onsubmit = async (event) => {
       event.preventDefault();
       const values = Object.fromEntries(new FormData(form));
-      const day = new Date(`${values.data}T12:00:00`);
-      if (!values.data || Number.isNaN(day.getTime()) || iso(day) !== values.data) return alert("Informe uma data válida para o trabalho.");
+      if (!validDay(values.data)) return alert("Informe uma data válida para o trabalho.");
       if (!/^[0-9]+$/.test(values.minutos) || Number(values.minutos) <= 0 || Number(values.minutos) > 2147483647) {
         return alert("Informe o tempo trabalhado em minutos inteiros maiores que zero.");
       }
@@ -723,6 +816,8 @@
     editFollowup,
     editTime,
     editModel,
+    editTrip,
+    editContact,
     async uploadAttachment(event, id) {
       event.preventDefault();
       const form = event.target;
@@ -795,7 +890,26 @@
       await openDemand(id);
     },
     open() { page = "Assessoria"; section = "Visão geral"; render(); },
-    section(name) { section = name; demandFilter = ""; followupFilter = ""; render(); },
+    section(name) { section = name; demandFilter = ""; followupFilter = ""; tripFilter = ""; render(); },
+    tripFilter(status) {
+      if (status && !tripStatuses.includes(status)) return alert("Informe uma situação válida.");
+      tripFilter = status;
+      render();
+    },
+    async deleteCatalog(kind, id) {
+      if (!Object.prototype.hasOwnProperty.call(catalogs, kind)) return alert("Tipo de cadastro inválido.");
+      const catalog = catalogs[kind];
+      const item = state[kind].find((entry) => entry.id === id);
+      if (!item) return alert("Registro não encontrado. Atualize a tela.");
+      if (!confirm(`Excluir ${catalog.label} "${item[catalog.title]}"?`)) return;
+      const tenantId = state.tenantId;
+      const request = generation;
+      try {
+        await execute(db().from(catalog.table).delete().eq("tenant_id", tenantId)
+          .eq("id", item.id).eq("versao", item.versao).select("id").single());
+        if (request === generation && current() === tenantId) await refreshSaved();
+      } catch (error) { alert(`Não foi possível excluir ${catalog.label}: ${saveError(error)}`); }
+    },
     showTimeMonth() { timeMonth = iso(new Date()).slice(0, 7); section = "Horas trabalhadas"; render(); },
     timeMonth(month) {
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { alert("Informe um mês válido."); render(); return; }
@@ -885,6 +999,7 @@
     followupFilter(name) { followupFilter = name; render(); },
     filter(name) {
       if (name.startsWith("followups-")) { section = "Follow-ups"; demandFilter = ""; followupFilter = name.slice("followups-".length); }
+      else if (name === "viagens-planejamento") { section = "Viagens"; tripFilter = "Em planejamento"; }
       else { section = "Central de demandas"; demandFilter = name; }
       render();
     },

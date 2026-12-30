@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], error = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], error = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
   const elements = new Map();
   const alerts = [];
   const operations = [];
@@ -28,6 +28,8 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     assessoria_checklist: [],
     assessoria_historico: [],
     assessoria_tempos: times,
+    assessoria_viagens: trips,
+    assessoria_contatos: contacts,
   };
   const updates = [];
   class Query {
@@ -42,7 +44,9 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     update(row) { this.patch = row; return this; }
     insert(row) {
       this.inserting = true;
-      if (this.name === "assessoria_tempos") Object.assign(row, { id: "00000000-0000-4000-8000-000000000401", versao: 0 });
+      if (["assessoria_tempos", "assessoria_viagens", "assessoria_contatos"].includes(this.name)) {
+        Object.assign(row, { id: "00000000-0000-4000-8000-000000000401", versao: 0 });
+      }
       if (this.name !== "assessoria_historico" || !historyError) records[this.name].push(row);
       this.inserted = row;
       return this;
@@ -343,6 +347,107 @@ test("edição concorrente de tempo não substitui registro atualizado", async (
   await form.onsubmit({ preventDefault() {} });
   assert.equal(times[0].minutos, 20);
   assert.match(app.alerts[0], /alterado ou removido/);
+});
+
+test("indicador de viagens abre somente viagens em planejamento", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    trips: [
+      { id: "a", tenant_id: "tenant", titulo: "<Planejada>", destino: "Lisboa", status: "Em planejamento" },
+      { id: "b", tenant_id: "tenant", titulo: "Confirmada", destino: "", status: "Confirmada" },
+      { id: "c", tenant_id: "other", titulo: "Outro contratante", status: "Em planejamento" },
+    ],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  assert.match(app.elements.get("view").innerHTML, /Viagens em planejamento[\s\S]*metric">1/);
+  app.window.LMCAssessoria.filter("viagens-planejamento");
+  let html = app.elements.get("view").innerHTML;
+  assert.match(html, /&lt;Planejada&gt;/);
+  assert.doesNotMatch(html, />Confirmada<\/td>|Outro contratante|<Planejada>/);
+  app.window.LMCAssessoria.tripFilter("");
+  html = app.elements.get("view").innerHTML;
+  assert.match(html, />Confirmada<\/td>/);
+});
+
+test("viagens e contatos após a primeira página permanecem disponíveis", async () => {
+  const trips = Array.from({ length: 501 }, (_, index) =>
+    ({ id: String(index), tenant_id: "tenant", titulo: `Viagem ${index}`, status: "Em planejamento" }));
+  const contacts = Array.from({ length: 501 }, (_, index) =>
+    ({ id: String(index), tenant_id: "tenant", nome: `Contato ${index}` }));
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, trips, contacts });
+  await tick();
+  app.window.LMCAssessoria.open();
+  assert.match(app.elements.get("view").innerHTML, /Viagens em planejamento[\s\S]*metric">501/);
+  app.window.LMCAssessoria.section("Contatos");
+  assert.match(app.elements.get("view").innerHTML, /Contato 500/);
+});
+
+test("viagens validam período e permitem criar, editar e excluir", async () => {
+  const app = setup({ access: true, config: { modalidade: "assessoria" } });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Viagens");
+  app.window.LMCAssessoria.editTrip();
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: "Viagem teste", destino: "Lisboa", data_inicio: "2026-07-10",
+    data_fim: "2026-07-09", status: "Em planejamento", observacoes: "" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /término não pode anteceder/);
+  assert.equal(app.records.assessoria_viagens.length, 0);
+  form.testValues.data_fim = "2026-07-12";
+  await form.onsubmit({ preventDefault() {} });
+  const id = app.records.assessoria_viagens[0].id;
+  assert.match(app.elements.get("view").innerHTML, /Viagem teste/);
+  app.window.LMCAssessoria.editTrip(id);
+  form.testValues.status = "Confirmada";
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_viagens[0].status, "Confirmada");
+  assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 0));
+  await app.window.LMCAssessoria.deleteCatalog("trips", id);
+  assert.equal(app.records.assessoria_viagens.length, 0);
+});
+
+test("contatos são escapados e edição concorrente não sobrescreve alterações", async () => {
+  const contacts = [{ id: "contact-1", tenant_id: "tenant", nome: "<Pessoa>", empresa: "Empresa",
+    cargo: "", telefone: "", email: "", observacoes: "", versao: 0 }];
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, contacts });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Contatos");
+  assert.match(app.elements.get("view").innerHTML, /&lt;Pessoa&gt;/);
+  app.window.LMCAssessoria.editContact("contact-1");
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { nome: "   ", empresa: "", cargo: "", telefone: "", email: "", observacoes: "" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.pop(), /nome de até 300/);
+  form.testValues.nome = "Outro nome";
+  contacts[0].versao = 1;
+  contacts[0].nome = "Mudança concorrente";
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(contacts[0].nome, "Mudança concorrente");
+  assert.match(app.alerts.pop(), /alterado ou removido/);
+});
+
+test("contatos permitem criar e excluir sem afetar outras listas", async () => {
+  const app = setup({ access: true, config: { modalidade: "assessoria" } });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Contatos");
+  app.window.LMCAssessoria.editContact();
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { nome: " Pessoa teste ", empresa: "Empresa", cargo: "Assistente",
+    telefone: "123", email: "teste@example.com", observacoes: "Observação" };
+  await form.onsubmit({ preventDefault() {} });
+  const id = app.records.assessoria_contatos[0].id;
+  assert.equal(app.records.assessoria_contatos[0].nome, "Pessoa teste");
+  assert.match(app.elements.get("view").innerHTML, /teste@example\.com/);
+  await app.window.LMCAssessoria.deleteCatalog("contacts", id);
+  assert.equal(app.records.assessoria_contatos.length, 0);
+  assert.equal(app.records.assessoria_viagens.length, 0);
 });
 
 test("anexos privados são vinculados à demanda, escapados e baixados com URL curta", async () => {
