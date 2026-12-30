@@ -10,7 +10,8 @@
   const executiveModules = [
     ["agenda", "Agenda operacional"], ["demandas", "Central de demandas"], ["followups", "Follow-ups"],
     ["viagens", "Viagens"], ["rotinas", "Rotinas administrativas"], ["tempos", "Horas trabalhadas"], ["categorias", "Categorias"],
-    ["checklists", "Checklists"], ["contatos", "Contatos"], ["manual", "Manual do contratante"], ["icloud", "Acesso ao iCloud"],
+    ["checklists", "Checklists"], ["contatos", "Contatos"], ["manual", "Manual do contratante"],
+    ["relatorios", "Relatórios"], ["icloud", "Acesso ao iCloud"],
   ];
   const legacyModules = [
     ["atAgenda", "Agenda"], ["atClientes", "Clientes"], ["atLeads", "Leads"],
@@ -30,6 +31,7 @@
   let attachmentDemand = null;
   let demandView = 0;
   let timeMonth = "";
+  let reportMonth = "";
 
   const attachmentTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp",
     "text/plain", "text/csv", "application/msword", "application/vnd.ms-excel",
@@ -74,6 +76,7 @@
     attachmentDemand = null;
     demandView++;
     timeMonth = "";
+    reportMonth = "";
     tripFilter = "";
     calendarCategory = "";
     calendarStatus = "";
@@ -295,6 +298,31 @@
       }).join("") || '<tr><td colspan="4">Nenhum tempo registrado neste mês.</td></tr>'}</tbody></table></div>`;
   }
 
+  function reports() {
+    if (!reportMonth) reportMonth = iso(new Date()).slice(0, 7);
+    const inMonth = (date) => {
+      if (!date) return false;
+      const parsed = new Date(date);
+      return !Number.isNaN(parsed.getTime()) && iso(parsed).startsWith(`${reportMonth}-`);
+    };
+    const received = state.demands.filter((demand) => inMonth(demand.recebido_em));
+    const completed = state.demands.filter((demand) => demand.status === "Concluída" && inMonth(demand.concluido_em));
+    const minutes = timesForMonth(reportMonth).reduce((sum, entry) => sum + entry.minutos, 0);
+    const followups = state.followups.filter((entry) => entry.proximo_em.startsWith(`${reportMonth}-`));
+    const rows = (items) => items.map((item) =>
+      `<tr><td>#${item.id}</td><td><button type="button" onclick="LMCAssessoria.openDemand(${item.id})">${value(item, "titulo")}</button></td><td>${esc(statusLabel(item.status))}${isLate(item) ? " · Atrasada" : ""}</td><td>${esc(showDate(item.recebido_em))}</td><td>${esc(showDate(item.concluido_em))}</td></tr>`).join("")
+      || '<tr><td colspan="5">Nenhuma demanda neste período.</td></tr>';
+    return `<h3>Relatórios</h3><label for="ass-report-month">Mês</label><input id="ass-report-month" type="month" value="${esc(reportMonth)}" onchange="LMCAssessoria.reportMonth(this.value)">
+      <p class="muted">Os totais usam as datas de recebimento, conclusão, próximo follow-up e trabalho, respectivamente. As situações e atrasos refletem o estado atual, não um histórico do mês.</p>
+      <div class="grid">${can("demandas") ? `<div class="panel"><b>Recebidas no mês</b><div class="metric">${received.length}</div></div>
+      <div class="panel"><b>Concluídas no mês</b><div class="metric">${completed.length}</div></div>` : ""}
+      ${can("followups") ? `<div class="panel"><b>Follow-ups com data no mês</b><div class="metric">${followups.length}</div></div>` : ""}
+      ${can("tempos") ? `<div class="panel"><b>Horas trabalhadas no mês</b><div class="metric">${duration(minutes)}</div></div>` : ""}</div>
+      ${can("tempos") && hasUndatedTime() ? '<p class="note">Tempos anteriores sem data não estão incluídos nas horas mensais.</p>' : ""}
+      ${can("demandas") ? `<h3>Demandas recebidas no mês</h3><div class="scroll"><table><thead><tr><th>Nº</th><th>Demanda</th><th>Situação atual</th><th>Recebida em</th><th>Concluída em</th></tr></thead><tbody>${rows(received)}</tbody></table></div>
+      <h3>Demandas concluídas no mês</h3><div class="scroll"><table><thead><tr><th>Nº</th><th>Demanda</th><th>Situação atual</th><th>Recebida em</th><th>Concluída em</th></tr></thead><tbody>${rows(completed)}</tbody></table></div>` : '<p class="muted">Dados de demandas indisponíveis: a Central de Demandas está desativada.</p>'}`;
+  }
+
   function trips() {
     const shown = state.trips.filter((trip) => !tripFilter || trip.status === tripFilter);
     return `<div class="row between"><h3>Viagens</h3><button type="button" class="primary" onclick="LMCAssessoria.editTrip()">+ Viagem</button></div>
@@ -453,7 +481,7 @@
       <p class="note">Versão inicial: lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
       <div class="row">${["Visão geral", ...executiveModules.filter(([key]) => key !== "icloud" && can(key)).map(([, label]) => label)].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
-      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : section === "Manual do contratante" ? manual() : models()}`;
+      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : section === "Manual do contratante" ? manual() : section === "Relatórios" ? reports() : models()}`;
   }
 
   function categories() {
@@ -1075,6 +1103,11 @@
     timeMonth(month) {
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { alert("Informe um mês válido."); render(); return; }
       timeMonth = month;
+      render();
+    },
+    reportMonth(month) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { alert("Informe um mês válido."); render(); return; }
+      reportMonth = month;
       render();
     },
     async deleteTime(demandId, timeId) {

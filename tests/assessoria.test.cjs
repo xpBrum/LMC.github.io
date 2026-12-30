@@ -883,3 +883,57 @@ test("edição preserva segundos da data de conclusão e rejeita data inválida"
   assert.match(app.alerts.at(-1), /conclusão válidos/);
   assert.equal(app.updates.length, 1);
 });
+
+test("relatório mensal usa datas correspondentes e separa contratantes", async () => {
+  const app = setup({
+    clock: new Date(2026, 5, 15, 12).getTime(), access: true, config: { modalidade: "assessoria" },
+    demands: [
+      { id: 1, tenant_id: "tenant", titulo: "<Nova>", status: "Em andamento", recebido_em: new Date(2026, 5, 3, 12).toISOString() },
+      { id: 2, tenant_id: "tenant", titulo: "Concluída antes", status: "Concluída", recebido_em: new Date(2026, 4, 3, 12).toISOString(), concluido_em: new Date(2026, 5, 7, 12).toISOString() },
+      { id: 3, tenant_id: "other", titulo: "Outra empresa", status: "Recebida", recebido_em: new Date(2026, 5, 3, 12).toISOString() },
+    ],
+    followups: [
+      { id: "f1", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-05", status: "Pendente" },
+      { id: "f2", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-05-05", status: "Pendente" },
+    ],
+    times: [
+      { id: "t1", tenant_id: "tenant", demanda_id: 1, data: "2026-06-02", minutos: 90 },
+      { id: "t2", tenant_id: "tenant", demanda_id: 1, data: "2026-05-02", minutos: 30 },
+    ],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Relatórios");
+  let html = app.elements.get("view").innerHTML;
+  assert.match(html, /Recebidas no mês<\/b><div class="metric">1/);
+  assert.match(html, /Concluídas no mês<\/b><div class="metric">1/);
+  assert.match(html, /Follow-ups com data no mês<\/b><div class="metric">1/);
+  assert.match(html, /Horas trabalhadas no mês<\/b><div class="metric">1h 30min/);
+  assert.match(html, /&lt;Nova&gt;/);
+  assert.match(html, /Concluída antes/);
+  assert.doesNotMatch(html, /Outra empresa/);
+  app.window.LMCAssessoria.reportMonth("2026-05");
+  html = app.elements.get("view").innerHTML;
+  assert.match(html, /Horas trabalhadas no mês<\/b><div class="metric">0h 30min/);
+  assert.doesNotMatch(html, /&lt;Nova&gt;/);
+  app.window.LMCAssessoria.reportMonth("2026-13");
+  assert.match(app.alerts.at(-1), /mês válido/);
+  assert.match(app.elements.get("view").innerHTML, /2026-05/);
+});
+
+test("relatórios respeitam os módulos desativados", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria", modulos: { demandas: false, followups: false, tempos: false } },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Oculta", status: "Recebida", recebido_em: new Date().toISOString() }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Relatórios");
+  const html = app.elements.get("view").innerHTML;
+  assert.match(html, /Central de Demandas está desativada/);
+  assert.doesNotMatch(html, /Oculta|Follow-ups com data no mês|Horas trabalhadas no mês/);
+  app.records.assessoria_config[0].modulos.relatorios = false;
+  await app.window.LMCAssessoria.tenantChanged();
+  app.window.LMCAssessoria.section("Relatórios");
+  assert.match(app.alerts.at(-1), /desativado/);
+});
