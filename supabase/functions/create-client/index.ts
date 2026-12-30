@@ -211,29 +211,31 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "Não foi possível localizar os acessos da empresa." }, 500);
     }
 
-    for (let round = 0; round < 500; round++) {
-      const { data: files, error: storageListError } = await adminClient.storage
-        .from("tenant-media")
-        .list(tenantId, { limit: 100, sortBy: { column: "name", order: "asc" } });
-      if (storageListError) {
-        console.error("Could not list tenant media.", storageListError);
-        return jsonResponse({ error: "Não foi possível consultar os arquivos da empresa." }, 500);
+    for (const bucket of ["tenant-media", "assessoria-anexos"]) {
+      for (let round = 0; round < 500; round++) {
+        const { data: files, error: storageListError } = await adminClient.storage
+          .from(bucket)
+          .list(tenantId, { limit: 100, sortBy: { column: "name", order: "asc" } });
+        if (storageListError) {
+          console.error("Could not list tenant files.", bucket, storageListError);
+          return jsonResponse({ error: "Não foi possível consultar os arquivos da empresa." }, 500);
+        }
+        if (!files?.length) break;
+        const { error: storageError } = await adminClient.storage
+          .from(bucket)
+          .remove(files.map((file) => `${tenantId}/${file.name}`));
+        if (storageError) {
+          console.error("Could not remove tenant files.", bucket, storageError);
+          return jsonResponse({ error: "Não foi possível excluir os arquivos da empresa." }, 500);
+        }
       }
-      if (!files?.length) break;
-      const { error: storageError } = await adminClient.storage
-        .from("tenant-media")
-        .remove(files.map((file) => `${tenantId}/${file.name}`));
-      if (storageError) {
-        console.error("Could not remove tenant media.", storageError);
-        return jsonResponse({ error: "Não foi possível excluir os arquivos da empresa." }, 500);
+      const { data: remainingFiles, error: remainingError } = await adminClient.storage
+        .from(bucket)
+        .list(tenantId, { limit: 1 });
+      if (remainingError || remainingFiles?.length) {
+        console.error("Tenant files could not be completely removed.", bucket, remainingError);
+        return jsonResponse({ error: "Os arquivos da empresa não puderam ser removidos por completo." }, 500);
       }
-    }
-    const { data: remainingFiles, error: remainingError } = await adminClient.storage
-      .from("tenant-media")
-      .list(tenantId, { limit: 1 });
-    if (remainingError || remainingFiles?.length) {
-      console.error("Tenant media could not be completely removed.", remainingError);
-      return jsonResponse({ error: "Os arquivos da empresa não puderam ser removidos por completo." }, 500);
     }
 
     const { error: deleteTenantError } = await adminClient

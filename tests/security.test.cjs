@@ -2,6 +2,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
+const { stripTypeScriptTypes } = require("node:module");
 
 const root = path.join(__dirname, "..");
 
@@ -50,6 +52,65 @@ test("Edge Function restringe CORS e exclui Storage paginado", () => {
   assert.match(edge, /callerClient\.auth\.getUser\(\)/);
   assert.match(edge, /callerProfile\?\.role !== "superadmin" \|\| !callerProfile\.active/);
 });
+
+test("exclusão da empresa limpa anexos e interrompe se o Storage falhar",
+  { skip: typeof stripTypeScriptTypes !== "function" }, async () => {
+    async function run(failAttachments) {
+      const tenant = "empresa";
+      const files = {
+        "tenant-media": Array.from({ length: 101 }, (_, i) => `${tenant}/imagem${i}`),
+        "assessoria-anexos": [`${tenant}/anexo`],
+      };
+      let tenantDeleted = false;
+      const admin = {
+        from(table) {
+          const query = {
+            select() { return this; }, eq() { return this; },
+            maybeSingle: async () => ({ data: { role: "superadmin", active: true }, error: null }),
+            delete() { tenantDeleted = true; return this; },
+            insert() { return this; },
+            then(resolve, reject) { return Promise.resolve({ data: table === "profiles" ? [] : null, error: null }).then(resolve, reject); },
+          };
+          return query;
+        },
+        storage: { from: (bucket) => ({
+          list: async (_prefix, { limit }) => ({
+            data: files[bucket].slice(0, limit).map((name) => ({ name: name.slice(tenant.length + 1) })), error: null,
+          }),
+          remove: async (paths) => {
+            if (bucket === "assessoria-anexos" && failAttachments) return { error: { message: "falha" } };
+            files[bucket] = files[bucket].filter((file) => !paths.includes(file));
+            return { error: null };
+          },
+        }) },
+        auth: { admin: { deleteUser: async () => ({ error: null }) } },
+      };
+      const caller = { auth: { getUser: async () => ({ data: { user: { id: "super" } }, error: null }) } };
+      let handler;
+      const source = fs.readFileSync(path.join(root, "supabase", "functions", "create-client", "index.ts"), "utf8")
+        .replace('import { createClient } from "npm:@supabase/supabase-js@2";', "const { createClient } = sdk;");
+      const code = stripTypeScriptTypes(source, { mode: "strip" });
+      vm.runInNewContext(code, {
+        sdk: { createClient: (_url, key) => key === "anon" ? caller : admin },
+        Deno: { env: { get: (name) => ({ SUPABASE_URL: "https://example.test", SUPABASE_ANON_KEY: "anon", SUPABASE_SERVICE_ROLE_KEY: "service" })[name] },
+          serve: (fn) => { handler = fn; } },
+        Response, console: { error() {} },
+      });
+      const response = await handler(new Request("https://example.test", {
+        method: "POST", headers: { Authorization: "Bearer teste", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete-tenant", tenantId: tenant }),
+      }));
+      return { status: response.status, files, tenantDeleted };
+    }
+    const success = await run(false);
+    assert.equal(success.status, 200);
+    assert.equal(success.tenantDeleted, true);
+    assert.equal(success.files["tenant-media"].length + success.files["assessoria-anexos"].length, 0);
+    const failure = await run(true);
+    assert.equal(failure.status, 500);
+    assert.equal(failure.tenantDeleted, false);
+    assert.equal(failure.files["assessoria-anexos"].length, 1);
+  });
 
 test("login por senha preserva perfil ativo e expiração de senha temporária", () => {
   const migration = fs.readFileSync(path.join(root, "supabase", "migrations", "20261221203300_remover_mfa.sql"), "utf8");

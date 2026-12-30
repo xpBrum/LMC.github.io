@@ -13,6 +13,14 @@
   let calendarStatus = "";
   let calendarEntries = [];
   let draggedEntry = null;
+  let attachments = [];
+  let attachmentDemand = null;
+  let demandView = 0;
+
+  const attachmentTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp",
+    "text/plain", "text/csv", "application/msword", "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]);
 
   const db = () => window.LMCAuth.assessoriaClient();
   const current = () => window.LMCAuth.currentTenantId();
@@ -34,6 +42,9 @@
     section = "Visão geral";
     calendarEntries = [];
     draggedEntry = null;
+    attachments = [];
+    attachmentDemand = null;
+    demandView++;
     calendarCategory = "";
     calendarStatus = "";
     const nav = document.getElementById("assessoria-nav");
@@ -399,6 +410,45 @@
     return `${iso(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
   }
 
+  function encodeFilename(name) {
+    const bytes = new TextEncoder().encode(name);
+    if (!bytes.length || bytes.length > 180) throw new Error("O nome deve ter até 180 bytes.");
+    return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function decodeFilename(encoded) {
+    try {
+      const base64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+      const bytes = Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")), (char) => char.charCodeAt(0));
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes) || "Nome inválido";
+    } catch {
+      return "Nome inválido";
+    }
+  }
+
+  async function listAttachments(tenantId, demandId) {
+    const result = [];
+    const prefix = `${demandId}_`;
+    for (let offset = 0; ; offset += 500) {
+      const { data, error } = await db().storage.from("assessoria-anexos").list(tenantId, {
+        limit: 500, offset, search: prefix, sortBy: { column: "name", order: "asc" },
+      });
+      if (error) throw error;
+      for (const file of data) {
+        if (!file.name.startsWith(prefix)) continue;
+        const match = file.name.match(/^[1-9][0-9]*_[0-9a-f-]{36}_([A-Za-z0-9_-]+)$/);
+        if (match) result.push({ path: `${tenantId}/${file.name}`, name: decodeFilename(match[1]) });
+      }
+      if (data.length < 500) return result;
+    }
+  }
+
+  async function recordAttachment(tenantId, demandId, action, name) {
+    await execute(db().from("assessoria_historico").insert({
+      tenant_id: tenantId, demanda_id: demandId, tipo: "Anexo", descricao: `${action}: ${name}`,
+    }));
+  }
+
   function editDemand(id, day) {
     const item = id ? state.demands.find((entry) => entry.id === id) : null;
     if (id && !item) return alert("Demanda não encontrada. Atualize a tela.");
@@ -448,10 +498,16 @@
     const item = state.demands.find((entry) => entry.id === id);
     if (!item) return alert("Demanda não encontrada. Atualize a tela.");
     const request = generation;
+    const view = ++demandView;
     const tenantId = state.tenantId;
     try {
-      const history = await fetchRows("assessoria_historico", "criado_em", tenantId, request, false, id);
-      if (request !== generation || tenantId !== current()) return;
+      const [history, attachmentResult] = await Promise.all([
+        fetchRows("assessoria_historico", "criado_em", tenantId, request, false, id),
+        listAttachments(tenantId, id).then((data) => ({ data, error: null }), (error) => ({ data: [], error })),
+      ]);
+      if (request !== generation || view !== demandView || tenantId !== current()) return;
+      attachments = attachmentResult.data;
+      attachmentDemand = id;
       const list = state.followups.filter((f) => f.demanda_id === id);
       const checklist = state.checklist.filter((step) => step.demanda_id === id);
       show(`<h3>Demanda #${id} · ${value(item, "titulo")}</h3>
@@ -466,6 +522,9 @@
           <button type="button" class="danger" onclick="LMCAssessoria.deleteStep(${id},'${step.id}')">Excluir</button></div>`).join("") || "<p>Nenhuma etapa.</p>"}
         <button type="button" onclick="LMCAssessoria.addStep(${id})">+ Etapa</button>
         <h3>Follow-ups</h3>${list.map((f) => `<div class="panel"><b>${value(f, "assunto")}</b> · ${esc(showDate(f.proximo_em))} · ${value(f, "responsavel")} · ${value(f, "status")} <button type="button" onclick="LMCAssessoria.editFollowup(${id},'${f.id}')">Editar</button></div>`).join("") || "<p>Nenhum acompanhamento.</p>"}
+        <h3>Anexos</h3>${attachmentResult.error ? `<p role="alert">Não foi possível carregar os anexos: ${esc(attachmentResult.error.message)}</p><button type="button" onclick="LMCAssessoria.openDemand(${id})">Tentar novamente</button>` :
+          `<form id="ass-attachment-form" onsubmit="LMCAssessoria.uploadAttachment(event,${id})"><label for="ass-attachment-file">Arquivo (até 10 MB)</label><input id="ass-attachment-file" name="arquivo" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx" required><button>Adicionar anexo</button></form>
+          ${attachments.map((file, index) => `<div class="panel row"><span>${esc(file.name)}</span><button type="button" onclick="LMCAssessoria.downloadAttachment(${id},${index})">Baixar</button><button type="button" class="danger" onclick="LMCAssessoria.deleteAttachment(${id},${index})">Excluir</button></div>`).join("") || "<p>Nenhum anexo.</p>"}`}
         <h3>Histórico</h3><form id="ass-history-form"><label for="ass-history-text">Novo registro</label><textarea id="ass-history-text" name="descricao" required></textarea><button>Registrar</button></form>
         ${history.map((h) => `<div class="panel"><b>${esc(showDate(h.criado_em))} · ${value(h, "tipo")}</b><p>${value(h, "descricao")}</p>${Object.keys(h.detalhes || {}).length ? `<details><summary>Detalhes da alteração</summary><pre style="white-space:pre-wrap">${esc(JSON.stringify(h.detalhes, null, 2))}</pre></details>` : ""}</div>`).join("")}`);
       $("ass-history-form").onsubmit = async (event) => {
@@ -577,6 +636,69 @@
     openDemand,
     editFollowup,
     editModel,
+    async uploadAttachment(event, id) {
+      event.preventDefault();
+      const form = event.target;
+      const file = form.elements.namedItem("arquivo").files[0];
+      if (!file) return alert("Selecione um arquivo.");
+      if (!attachmentTypes.has(file.type)) return alert("Tipo de arquivo não permitido. Use PDF, imagem, texto, CSV, Word ou Excel.");
+      if (file.size > 10485760) return alert("O arquivo deve ter no máximo 10 MB.");
+      let encoded;
+      try { encoded = encodeFilename(file.name); } catch (error) { return alert(error.message); }
+      const tenantId = state.tenantId;
+      const request = generation;
+      const view = demandView;
+      if (attachmentDemand !== id) return alert("Atualize a demanda antes de adicionar o anexo.");
+      const path = `${tenantId}/${id}_${window.crypto.randomUUID()}_${encoded}`;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        await execute(db().storage.from("assessoria-anexos").upload(path, file, { contentType: file.type, upsert: false }));
+      } catch (error) {
+        button.disabled = false;
+        return alert(`Não foi possível confirmar o envio: ${error.message}. Atualize a demanda antes de tentar novamente.`);
+      }
+      try {
+        await recordAttachment(tenantId, id, "Anexo adicionado", file.name);
+      } catch (error) {
+        alert(`O anexo foi enviado, mas não foi possível registrar o histórico: ${error.message}. Registre o acontecimento manualmente.`);
+      }
+      if (request === generation && view === demandView && current() === tenantId &&
+        document.getElementById("ass-attachment-form") === form) { closeM(); await openDemand(id); }
+    },
+    async downloadAttachment(id, index) {
+      const file = attachmentDemand === id ? attachments[index] : null;
+      if (!file) return alert("Anexo não encontrado. Atualize a demanda.");
+      try {
+        const { data, error } = await db().storage.from("assessoria-anexos").createSignedUrl(file.path, 60, { download: file.name });
+        if (error) throw error;
+        const link = document.createElement("a");
+        link.href = data.signedUrl;
+        link.download = file.name;
+        link.rel = "noopener noreferrer";
+        link.click();
+      } catch (error) { alert(`Não foi possível baixar o anexo: ${error.message}`); }
+    },
+    async deleteAttachment(id, index) {
+      const file = attachmentDemand === id ? attachments[index] : null;
+      if (!file) return alert("Anexo não encontrado. Atualize a demanda.");
+      if (!confirm(`Excluir o anexo "${file.name}"?`)) return;
+      const tenantId = state.tenantId;
+      const request = generation;
+      const view = demandView;
+      const form = document.getElementById("ass-attachment-form");
+      try {
+        const removed = await execute(db().storage.from("assessoria-anexos").remove([file.path]));
+        if (!removed?.some((entry) => entry.name === file.path)) throw new Error("A exclusão não foi confirmada.");
+      } catch (error) { return alert(`Não foi possível confirmar a exclusão: ${error.message}`); }
+      try {
+        await recordAttachment(tenantId, id, "Anexo excluído", file.name);
+      } catch (error) {
+        alert(`O anexo foi excluído, mas não foi possível registrar o histórico: ${error.message}. Registre o acontecimento manualmente.`);
+      }
+      if (request === generation && view === demandView && current() === tenantId &&
+        form && document.getElementById("ass-attachment-form") === form) { closeM(); await openDemand(id); }
+    },
     async openFromGeneral(id) {
       if (!state || state.loading) await tenantChanged();
       if (!enabled()) return alert("Não foi possível abrir a assessoria desta empresa.");

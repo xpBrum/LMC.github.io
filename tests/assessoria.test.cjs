@@ -4,13 +4,17 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], error = null, clock = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], error = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
   const elements = new Map();
+  const alerts = [];
+  const operations = [];
+  let modal = "";
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
       id, hidden: false, innerHTML: "", textContent: "",
       append(child) { elements.set(child.id, child); },
       addEventListener(_name, fn) { this.click = fn; },
+      click() {},
       querySelectorAll() { return []; },
     });
     return elements.get(id);
@@ -22,6 +26,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     assessoria_categorias: [],
     assessoria_modelos: [],
     assessoria_checklist: [],
+    assessoria_historico: [],
   };
   const updates = [];
   class Query {
@@ -34,6 +39,11 @@ function setup({ superadmin = false, access = false, config = null, demands = []
         this.filters.every(([key, value]) => row[key] === value)).slice(start, end + 1), error: null });
     }
     update(row) { this.patch = row; return this; }
+    insert(row) {
+      this.inserting = true;
+      if (this.name !== "assessoria_historico" || !historyError) records[this.name].push(row);
+      return this;
+    }
     single() {
       const row = records[this.name].find((item) => this.filters.every(([key, value]) => item[key] === value));
       if (!row) return Promise.resolve({ data: null, error: { code: "PGRST116", message: "Não encontrado" } });
@@ -42,11 +52,37 @@ function setup({ superadmin = false, access = false, config = null, demands = []
       return Promise.resolve({ data: { id: row.id }, error: null });
     }
     maybeSingle() { return Promise.resolve({ data: records[this.name][0] || null, error }); }
-    then(resolve, reject) { return Promise.resolve({ data: records[this.name], error: null }).then(resolve, reject); }
+    then(resolve, reject) {
+      return Promise.resolve({ data: records[this.name],
+        error: this.inserting && this.name === "assessoria_historico" ? historyError : null }).then(resolve, reject);
+    }
   }
   const client = {
     from: (name) => new Query(name),
     rpc: async () => ({ data: access, error: null }),
+    storage: { from: (bucket) => ({
+      async list(tenantId, { search, offset, limit }) {
+        if (storageError) return { data: null, error: storageError };
+        return { data: files.filter((file) => file.startsWith(`${tenantId}/`))
+          .map((file) => ({ name: file.slice(tenantId.length + 1) }))
+          .filter((file) => file.name.includes(search)).slice(offset, offset + limit), error: null };
+      },
+      async upload(path, file, options) {
+        operations.push({ action: "upload", bucket, path, file, options });
+        files.push(path);
+        return { data: { path }, error: null };
+      },
+      async createSignedUrl(path, seconds, options) {
+        operations.push({ action: "download", bucket, path, seconds, options });
+        return { data: { signedUrl: "https://example.test/download" }, error: null };
+      },
+      async remove(paths) {
+        operations.push({ action: "remove", bucket, paths });
+        const index = files.indexOf(paths[0]);
+        if (index >= 0) files.splice(index, 1);
+        return { data: index < 0 ? [] : [{ name: paths[0] }], error: null };
+      },
+    }) },
   };
   const window = {
     LMCAuth: {
@@ -55,10 +91,14 @@ function setup({ superadmin = false, access = false, config = null, demands = []
       currentTenantName: () => "Empresa teste",
       isSuperadmin: () => superadmin,
     },
+    crypto: { randomUUID: () => "00000000-0000-4000-8000-000000000301" },
   };
   const context = vm.createContext({
     window, document: { createElement: () => element("new"), getElementById: element },
-    $: element, page: "Visão geral", render() {}, console, alert() {},
+    $: element, page: "Visão geral", render() {}, console,
+    alert(message) { alerts.push(message); }, confirm() { return true; },
+    show(html) { modal = html; }, closeM() {},
+    TextEncoder, TextDecoder, Uint8Array, btoa, atob,
     Date: clock === null ? Date : class extends Date {
       constructor(...args) { super(...(args.length ? args : [clock])); }
       static now() { return clock; }
@@ -71,7 +111,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   });
   const source = fs.readFileSync(path.join(__dirname, "..", "assessoria.js"), "utf8");
   vm.runInContext(source, context);
-  return { context, elements, window, updates };
+  return { context, elements, window, updates, operations, alerts, records, getModal: () => modal };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -180,6 +220,81 @@ test("próximas atividades incluem atividades em curso e sem horário, mas não 
   assert.match(activities, /Em curso/);
   assert.match(activities, /Sem hora/);
   assert.doesNotMatch(activities, /Encerrada hoje|Contato passado/);
+});
+
+test("anexos privados são vinculados à demanda, escapados e baixados com URL curta", async () => {
+  const files = [];
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" }, files,
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Demanda", status: "Recebida" }],
+  });
+  await tick();
+  await app.window.LMCAssessoria.openDemand(1);
+  const form = app.context.document.getElementById("ass-attachment-form");
+  form.elements = { namedItem: () => ({ files: [{ name: "<proposta>.pdf", type: "application/pdf", size: 12 }] }) };
+  form.querySelector = () => ({ disabled: false });
+  await app.window.LMCAssessoria.uploadAttachment({ preventDefault() {}, target: form }, 1);
+  assert.equal(app.operations[0].action, "upload");
+  assert.equal(app.operations[0].bucket, "assessoria-anexos");
+  assert.match(files[0], /^tenant\/1_00000000-0000-4000-8000-000000000301_/);
+  assert.equal(app.records.assessoria_historico[0].descricao, "Anexo adicionado: <proposta>.pdf");
+  assert.match(app.getModal(), /&lt;proposta&gt;\.pdf/);
+  assert.doesNotMatch(app.getModal(), /<proposta>/);
+  await app.window.LMCAssessoria.downloadAttachment(1, 0);
+  assert.equal(app.operations[1].seconds, 60);
+  assert.equal(app.operations[1].options.download, "<proposta>.pdf");
+  assert.equal(app.alerts.length, 0);
+  await app.window.LMCAssessoria.deleteAttachment(1, 0);
+  assert.equal(files.length, 0);
+  assert.equal(app.records.assessoria_historico[1].descricao, "Anexo excluído: <proposta>.pdf");
+});
+
+test("anexos rejeitam tipo ou tamanho inválido e exibem falha de listagem", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" }, storageError: { message: "rede indisponível" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Demanda", status: "Recebida" }],
+  });
+  await tick();
+  await app.window.LMCAssessoria.openDemand(1);
+  assert.match(app.getModal(), /Não foi possível carregar os anexos: rede indisponível/);
+  const form = { elements: { namedItem: () => ({ files: [{ name: "script.html", type: "text/html", size: 1 }] }) } };
+  await app.window.LMCAssessoria.uploadAttachment({ preventDefault() {}, target: form }, 1);
+  assert.match(app.alerts[0], /Tipo de arquivo não permitido/);
+  form.elements.namedItem = () => ({ files: [{ name: "grande.pdf", type: "application/pdf", size: 10485761 }] });
+  await app.window.LMCAssessoria.uploadAttachment({ preventDefault() {}, target: form }, 1);
+  assert.match(app.alerts[1], /máximo 10 MB/);
+  assert.equal(app.operations.length, 0);
+});
+
+test("anexos são paginados e limitados à demanda selecionada", async () => {
+  const files = Array.from({ length: 501 }, (_, i) =>
+    `tenant/1_00000000-0000-4000-8000-000000000301_${Buffer.from(`arquivo${i}.pdf`).toString("base64url")}`);
+  files.push(`tenant/11_00000000-0000-4000-8000-000000000301_${Buffer.from("outra.pdf").toString("base64url")}`);
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" }, files,
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Demanda", status: "Recebida" }],
+  });
+  await tick();
+  await app.window.LMCAssessoria.openDemand(1);
+  assert.match(app.getModal(), /arquivo500\.pdf/);
+  assert.doesNotMatch(app.getModal(), /outra\.pdf/);
+});
+
+test("falha no histórico é informada sem ocultar o anexo salvo", async () => {
+  const files = [];
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" }, files, historyError: { message: "erro no histórico" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Demanda", status: "Recebida" }],
+  });
+  await tick();
+  await app.window.LMCAssessoria.openDemand(1);
+  const form = app.context.document.getElementById("ass-attachment-form");
+  form.elements = { namedItem: () => ({ files: [{ name: "teste.pdf", type: "application/pdf", size: 12 }] }) };
+  form.querySelector = () => ({ disabled: false });
+  await app.window.LMCAssessoria.uploadAttachment({ preventDefault() {}, target: form }, 1);
+  assert.equal(files.length, 1);
+  assert.match(app.alerts[0], /anexo foi enviado.*Registre o acontecimento manualmente/);
+  assert.match(app.getModal(), /teste\.pdf/);
 });
 
 test("arrastar reagenda a demanda preservando duração e versão", async () => {
