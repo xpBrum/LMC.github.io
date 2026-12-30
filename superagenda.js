@@ -30,9 +30,18 @@
     loading = true;
     error = "";
     try {
-      const result = await window.LMCAuth.loadAgendaCompanies();
+      const [result, executive] = await Promise.all([
+        window.LMCAuth.loadAgendaCompanies(),
+        window.LMCAssessoria?.generalCalendar
+          ? window.LMCAssessoria.generalCalendar()
+          : Promise.resolve({ events: [], colors: {} }),
+      ]);
       if (request !== generation || current !== window.LMCAuth.currentTenantId()) return;
-      companies = result;
+      companies = result.map((company) => ({
+        ...company,
+        color: executive.colors[company.id],
+        executiveEvents: executive.events.filter((event) => event.tenantId === company.id),
+      }));
     } catch (reason) {
       if (request !== generation || current !== window.LMCAuth.currentTenantId()) return;
       error = reason.message || "Erro desconhecido ao carregar as agendas.";
@@ -76,9 +85,11 @@
     entries = [];
     companies.forEach((company, colorIndex) => {
       const events = company.id === tenant ? D.events : company.events;
-      (Array.isArray(events) ? events : []).forEach((event, index) => {
+      const combined = [...(Array.isArray(events) ? events : []), ...(company.executiveEvents || [])];
+      combined.forEach((event, index) => {
         if (event && event.status !== "Cancelado" && (!filter || company.id === filter)) {
-          entries.push({ event, index, company, color: colors[colorIndex % colors.length] });
+          const color = /^#[0-9a-f]{6}$/i.test(company.color || "") ? company.color : colors[colorIndex % colors.length];
+          entries.push({ event, index, company, color });
         }
       });
     });
@@ -94,9 +105,11 @@
 
   function timeline(days) {
     const relevant = entries.filter(({ event }) => days.includes(event.date));
-    const scheduled = relevant.filter(({ event }) => validTime(event.start) && validTime(event.end) && mins(event.end) > mins(event.start));
+    const scheduled = relevant.filter(({ event }) => validTime(event.start) &&
+      ((!event.end) || (validTime(event.end) && mins(event.end) > mins(event.start))));
+    const endMinute = (event) => event.end ? mins(event.end) : Math.min(1440, mins(event.start) + 15);
     const start = Math.min(8 * 60, ...scheduled.map(({ event }) => Math.floor(mins(event.start) / 60) * 60));
-    const end = Math.max(19 * 60, ...scheduled.map(({ event }) => Math.ceil(mins(event.end) / 60) * 60));
+    const end = Math.max(19 * 60, ...scheduled.map(({ event }) => Math.ceil(endMinute(event) / 60) * 60));
     const height = (end - start) / 60 * 72;
     const labels = Array.from({ length: (end - start) / 60 }, (_, i) =>
       `<span style="top:${i * 72}px">${time(start + i * 60)}</span>`).join("");
@@ -113,7 +126,7 @@
           groupEnd = -1;
         }
         group.push(entry);
-        groupEnd = Math.max(groupEnd, mins(entry.event.end));
+        groupEnd = Math.max(groupEnd, endMinute(entry.event));
       }
       if (group.length) groups.push(group);
       const cards = groups.flatMap((overlap) => {
@@ -121,22 +134,24 @@
         const placements = overlap.map((entry) => {
           let lane = lanes.findIndex((finish) => finish <= mins(entry.event.start));
           if (lane < 0) lane = lanes.length;
-          lanes[lane] = mins(entry.event.end);
+          lanes[lane] = endMinute(entry.event);
           return { entry, lane };
         });
         return placements.map(({ entry, lane }) => {
           const top = (mins(entry.event.start) - start) / 60 * 72;
-          const eventHeight = (mins(entry.event.end) - mins(entry.event.start)) / 60 * 72;
+          const eventHeight = Math.max(20, (endMinute(entry.event) - mins(entry.event.start)) / 60 * 72);
           return card(entry, `top:${top}px;height:${eventHeight}px;left:calc(${lane * 100 / lanes.length}% + 2px);width:calc(${100 / lanes.length}% - 4px)`);
         });
       }).join("");
       return `<div class="sa-day-column" style="height:${height}px">${cards}</div>`;
     }).join("");
     const missing = relevant.length - scheduled.length;
-    return `<div class="sa-scroll"><div class="sa-timeline ${days.length === 1 ? "sa-single" : ""}" style="--day-count:${days.length}">
+    const untimed = relevant.filter(({ event }) => !event.start);
+    return `${untimed.length ? `<h3>Sem horário definido</h3><div class="sa-list">${untimed.map((entry) => `<div class="sa-list-row"><time>${esc(dayDate(entry.event.date).toLocaleDateString("pt-BR"))}</time>${card(entry)}</div>`).join("")}</div>` : ""}
+      <div class="sa-scroll"><div class="sa-timeline ${days.length === 1 ? "sa-single" : ""}" style="--day-count:${days.length}">
       <div></div>${days.map((day) => `<button type="button" class="sa-day-heading" onclick="LMCSuperAgenda.day('${day}')">${esc(dayDate(day).toLocaleDateString("pt-BR", { weekday: "short", day: "numeric" }).replace(".", ""))}</button>`).join("")}
       <div class="sa-hours" style="height:${height}px">${labels}</div>${columns}</div></div>
-      ${missing ? `<p role="status">Há ${missing} registro(s) sem horário válido. Consulte a visão Lista.</p>` : ""}`;
+      ${missing > untimed.length ? `<p role="status">Há ${missing - untimed.length} registro(s) com horário inválido. Consulte a visão Lista.</p>` : ""}`;
   }
 
   function month(days) {
@@ -167,7 +182,7 @@
     collect();
     const options = companies.map((company) => `<option value="${esc(company.id)}" ${filter === company.id ? "selected" : ""}>${esc(company.name)}</option>`).join("");
     const legend = companies.filter((company) => !filter || filter === company.id).map((company) =>
-      `<span><i style="background:${colors[companies.indexOf(company) % colors.length]}"></i>${esc(company.name)}</span>`).join("");
+      `<span><i style="background:${/^#[0-9a-f]{6}$/i.test(company.color || "") ? company.color : colors[companies.indexOf(company) % colors.length]}"></i>${esc(company.name)}</span>`).join("");
     const days = visibleDays();
     return headingHtml + `<section class="sa-calendar" aria-label="Agenda consolidada">${controls}
       <div class="sa-filter"><label for="sa-company">Contratante</label><select id="sa-company" onchange="LMCSuperAgenda.filter(this.value)"><option value="">Todos</option>${options}</select><button type="button" onclick="LMCSuperAgenda.retry()">Atualizar</button></div><p class="sa-hint">Novos agendamentos são criados na empresa atual.</p>
@@ -194,12 +209,16 @@
     open(index) {
       const entry = entries[index];
       if (!entry) return;
+      if (entry.event.source === "assessoria" && entry.company.id === tenant) {
+        window.LMCAssessoria.openFromGeneral(entry.event.demandId);
+        return;
+      }
       if (entry.company.id === tenant) {
         eventEdit(entry.index);
         return;
       }
       const event = entry.event;
-      show(`<h3>Detalhes do compromisso</h3><p><b>Contratante:</b> ${esc(entry.company.name)}</p><p><b>Cliente / compromisso:</b> ${esc(eventTitle(event))}</p><p><b>Data:</b> ${esc(event.date)} · ${esc(event.start)} – ${esc(event.end)}</p><p><b>Serviço:</b> ${esc(event.service || event.kind)}</p><p><b>Situação:</b> ${esc(event.status)}</p><p>Para editar, selecione essa empresa nas abas superiores.</p>`);
+      show(`<h3>Detalhes do compromisso</h3><p><b>Contratante:</b> ${esc(entry.company.name)}</p><p><b>Cliente / compromisso:</b> ${esc(eventTitle(event))}</p><p><b>Data:</b> ${esc(event.date)} · ${esc(event.start)}${event.end ? ` – ${esc(event.end)}` : ""}</p><p><b>Serviço:</b> ${esc(event.service || event.kind)}</p><p><b>Situação:</b> ${esc(event.status)}</p><p>Para editar, selecione essa empresa nas abas superiores.</p>`);
     },
   };
   go = function (name) {

@@ -24,7 +24,8 @@ function loadApp(options = {}) {
       return elements.get(id);
     },
   };
-  const window = { LMCAuth: { start() {}, save() {}, isSuperadmin: () => true, ...options.auth } };
+  const window = { LMCAuth: { start() {}, save() {}, isSuperadmin: () => true, ...options.auth },
+    LMCAssessoria: options.executive };
   class FormData {
     constructor(form) { this.values = form.values; }
     [Symbol.iterator]() { return Object.entries(this.values)[Symbol.iterator](); }
@@ -188,6 +189,7 @@ test("resposta antiga não substitui agenda após troca de empresa", async () =>
       loadAgendaCompanies: () => new Promise((resolve) => pending.push(resolve)),
     },
   });
+
   vm.runInContext("go('Agenda')", context);
   current = "b";
   vm.runInContext("render()", context);
@@ -197,4 +199,28 @@ test("resposta antiga não substitui agenda após troca de empresa", async () =>
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(elements.get("view").innerHTML, /Nova empresa/);
   assert.doesNotMatch(elements.get("view").innerHTML, /Dados antigos/);
+});
+
+test("agenda geral inclui demandas e follow-ups da assessoria sem duplicar registros", async () => {
+  let opened;
+  const app = loadApp({
+    superAgenda: true,
+    auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => [{ id: "a", name: "Empresa A", events: null }] },
+    executive: {
+      generalCalendar: async () => ({ colors: { a: "#123456" }, events: [
+        { tenantId: "a", source: "assessoria", demandId: 7, date: "2026-06-02", start: "09:00", end: "10:00", client: "Demanda", kind: "Demanda" },
+        { tenantId: "a", source: "assessoria", demandId: 7, date: "2026-06-02", start: "", end: "", client: "Retorno", kind: "Follow-up" },
+      ] }),
+      openFromGeneral: (id) => { opened = id; },
+    },
+  });
+  vm.runInContext("pick('2026-06-02'); go('Agenda')", app.context);
+  await new Promise((resolve) => setImmediate(resolve));
+  const html = app.elements.get("view").innerHTML.split("</section>")[0];
+  assert.match(html, /Sem horário definido/);
+  assert.match(html, /Retorno/);
+  assert.match(html, /#123456/);
+  assert.equal((html.match(/<strong>Demanda<\/strong>/g) || []).length, 1);
+  vm.runInContext("window.LMCSuperAgenda.open(0)", app.context);
+  assert.equal(opened, 7);
 });

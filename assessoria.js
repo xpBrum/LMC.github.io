@@ -9,6 +9,10 @@
   let section = "Visão geral";
   let calendarMode = "Semana";
   let calendarDay = "";
+  let calendarCategory = "";
+  let calendarStatus = "";
+  let calendarEntries = [];
+  let draggedEntry = null;
 
   const db = () => window.LMCAuth.assessoriaClient();
   const current = () => window.LMCAuth.currentTenantId();
@@ -28,6 +32,10 @@
     generation++;
     state = null;
     section = "Visão geral";
+    calendarEntries = [];
+    draggedEntry = null;
+    calendarCategory = "";
+    calendarStatus = "";
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = true;
   }
@@ -89,6 +97,38 @@
       result.push(...data);
       if (data.length < 500) return result;
     }
+  }
+
+  async function generalCalendar() {
+    if (!superadmin()) throw new Error("A agenda geral está disponível apenas para a superadmin.");
+    async function readAll(table, columns, key = "id") {
+      const result = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await db().from(table).select(columns).order(key).range(offset, offset + 499);
+        if (error) throw error;
+        result.push(...data);
+        if (data.length < 500) return result;
+      }
+    }
+    const [demands, followups, configs] = await Promise.all([
+      readAll("assessoria_demandas", "id,tenant_id,titulo,status,execucao_em,inicio,termino"),
+      readAll("assessoria_followups", "id,tenant_id,demanda_id,assunto,status,proximo_em,horario"),
+      readAll("assessoria_config", "tenant_id,modalidade,cor", "tenant_id"),
+    ]);
+    const colors = Object.fromEntries(configs.filter((c) => c.modalidade !== "atendimento").map((c) => [c.tenant_id, c.cor]));
+    const events = [
+      ...demands.filter((d) => colors[d.tenant_id] && d.execucao_em && !["Concluída", "Cancelada"].includes(d.status)).map((d) => ({
+        tenantId: d.tenant_id, date: d.execucao_em, start: d.inicio?.slice(0, 5) || "",
+        end: d.termino?.slice(0, 5) || "", client: d.titulo, kind: "Demanda",
+        status: d.status, source: "assessoria", demandId: d.id,
+      })),
+      ...followups.filter((f) => colors[f.tenant_id] && !["Concluído", "Cancelado"].includes(f.status)).map((f) => ({
+        tenantId: f.tenant_id, date: f.proximo_em, start: f.horario?.slice(0, 5) || "",
+        end: "", client: f.assunto || "Follow-up", kind: "Follow-up",
+        status: f.status, source: "assessoria", demandId: f.demanda_id,
+      })),
+    ];
+    return { events, colors };
   }
 
   function statusLabel(status) {
@@ -169,18 +209,33 @@
       days = Array.from({ length: count }, (_, index) =>
         iso(new Date(selected.getFullYear(), selected.getMonth(), index + 1, 12)));
     }
-    const entries = [
+    const allEntries = [
       ...state.demands.filter((d) => d.execucao_em && !["Cancelada", "Concluída"].includes(d.status))
         .map((d) => ({ day: d.execucao_em, start: d.inicio?.slice(0, 5), end: d.termino?.slice(0, 5),
-          label: d.titulo, demandId: d.id, kind: "Demanda", status: statusLabel(d.status) })),
+          label: d.titulo, demandId: d.id, kind: "Demanda", status: statusLabel(d.status),
+          rawStatus: d.status, category: d.categoria, id: d.id, version: d.versao })),
       ...state.followups.filter((f) => !["Cancelado", "Concluído"].includes(f.status)).map((f) =>
         ({ day: f.proximo_em, start: f.horario?.slice(0, 5), label: f.assunto || "Follow-up",
-          demandId: f.demanda_id, kind: "Follow-up", status: f.status })),
+          demandId: f.demanda_id, kind: "Follow-up", status: f.status, rawStatus: f.status,
+          category: state.demands.find((d) => d.id === f.demanda_id)?.categoria || "", id: f.id, version: f.versao })),
     ].filter((entry) => days.includes(entry.day))
       .sort((a, b) => a.day.localeCompare(b.day) || (a.start || "").localeCompare(b.start || ""));
-    const card = (entry) => `<button type="button" class="sa-event" style="--event-color:${entry.kind === "Follow-up" ? "#598997" : esc(state.config.cor)}" onclick="LMCAssessoria.openDemand(${entry.demandId})">${esc(entry.start || "Sem horário")} · ${esc(entry.kind)}<strong>${esc(entry.label)}</strong><small>${esc(entry.status)}</small></button>`;
+    const entries = allEntries.filter((entry) => (!calendarCategory || entry.category === calendarCategory)
+      && (!calendarStatus || entry.rawStatus === calendarStatus));
+    calendarEntries = entries;
+    const conflict = (entry) => entry.kind === "Demanda" && entry.start && entry.end && allEntries.some((other) =>
+      other.kind === "Demanda" && other.id !== entry.id && other.day === entry.day && other.start && other.end
+      && other.start < entry.end && other.end > entry.start);
+    const card = (entry, style = "") => {
+      const index = entries.indexOf(entry);
+      return `<button type="button" class="sa-event" ${entry.start ? 'draggable="true"' : ""} ondragstart="LMCAssessoria.calendarDrag(event,${index})" ondragend="LMCAssessoria.calendarEnd()"
+        style="--event-color:${entry.kind === "Follow-up" ? "#598997" : esc(state.config.cor)};${style}"
+        onclick="LMCAssessoria.openDemand(${entry.demandId})">${esc(entry.start || "Sem horário")} · ${esc(entry.kind)}${conflict(entry) ? " · Conflito" : ""}<strong>${esc(entry.label)}</strong><small>${esc(entry.status)}</small></button>`;
+    };
     const controls = `<div class="sa-toolbar"><div class="sa-period"><button type="button" onclick="LMCAssessoria.calendarShift(-1)" aria-label="Período anterior">‹</button><b>${esc(selected.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))}</b><button type="button" onclick="LMCAssessoria.calendarShift(1)" aria-label="Próximo período">›</button><button type="button" onclick="LMCAssessoria.calendarToday()">Hoje</button></div><div class="sa-views">${["Dia", "Semana", "Mês", "Lista"].map((mode) =>
-      `<button type="button" aria-pressed="${calendarMode === mode}" onclick="LMCAssessoria.calendarMode('${mode}')">${mode}</button>`).join("")}</div></div>`;
+      `<button type="button" aria-pressed="${calendarMode === mode}" onclick="LMCAssessoria.calendarMode('${mode}')">${mode}</button>`).join("")}</div></div>
+      <div class="sa-filter"><label for="ass-cal-category">Categoria</label><select id="ass-cal-category" onchange="LMCAssessoria.calendarFilter('category',this.value)"><option value="">Todas</option>${options(state.categories.map((category) => category.nome), calendarCategory)}</select>
+      <label for="ass-cal-status">Situação</label><select id="ass-cal-status" onchange="LMCAssessoria.calendarFilter('status',this.value)"><option value="">Todas</option>${options([...new Set([...statuses, ...followupStatuses])], calendarStatus)}</select></div>`;
     let content;
     if (calendarMode === "Lista") {
       content = entries.map((entry) => `<div class="sa-list-row"><time>${esc(showDate(entry.day))}</time>${card(entry)}</div>`).join("") || "<p>Nenhuma atividade neste período.</p>";
@@ -188,16 +243,39 @@
       const offset = (new Date(`${days[0]}T12:00:00`).getDay() + 6) % 7;
       content = `<div class="sa-scroll"><div class="sa-month">${["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((day) => `<b>${day}</b>`).join("")}${"<div></div>".repeat(offset)}${days.map((day) => `<div class="sa-month-day"><button type="button" onclick="LMCAssessoria.calendarSelect('${day}')">${Number(day.slice(-2))}</button>${entries.filter((entry) => entry.day === day).map(card).join("")}</div>`).join("")}</div></div>`;
     } else {
+      let startConfig = Number(state.config.modulos?.agendaInicio ?? 8);
+      let endConfig = Number(state.config.modulos?.agendaFim ?? 19);
+      if (!Number.isInteger(startConfig) || !Number.isInteger(endConfig) ||
+        startConfig < 0 || endConfig > 24 || startConfig >= endConfig) {
+        startConfig = 8;
+        endConfig = 19;
+      }
+      const timed = entries.filter((entry) => entry.start);
+      const startHour = Math.min(startConfig, ...timed.map((entry) => Math.floor(mins(entry.start) / 60)));
+      const endHour = Math.max(endConfig, ...timed.map((entry) =>
+        Math.ceil((entry.end ? mins(entry.end) : mins(entry.start) + 1) / 60)));
+      const height = (endHour - startHour) * 72;
+      const labels = Array.from({ length: endHour - startHour }, (_, i) =>
+        `<span style="top:${i * 72}px">${time((startHour + i) * 60)}</span>`).join("");
       const columns = days.map((day) => {
-        const label = new Date(`${day}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short", day: "numeric" });
-        const dayEntries = entries.filter((entry) => entry.day === day);
-        const untimed = dayEntries.filter((entry) => !entry.start);
-        const timed = dayEntries.filter((entry) => entry.start);
-        return `<div class="panel" style="min-width:145px"><b>${esc(label)}</b><p><button type="button" onclick="LMCAssessoria.newForDay('${day}')">+ Demanda</button></p>${untimed.length ? `<small>Sem horário definido</small>${untimed.map(card).join("")}` : ""}${timed.map((entry) => `<div style="margin-top:8px">${card(entry)}${entry.end ? `<small>até ${esc(entry.end)}</small>` : ""}</div>`).join("") || (!untimed.length ? '<p class="muted">Sem atividades</p>' : "")}</div>`;
+        const scheduled = entries.filter((entry) => entry.day === day && entry.start);
+        const lanes = [];
+        const placements = scheduled.map((entry) => {
+          const begin = mins(entry.start), end = entry.end ? mins(entry.end) : begin + 15;
+          let lane = lanes.findIndex((finish) => finish <= begin);
+          if (lane < 0) lane = lanes.length;
+          lanes[lane] = end;
+          return { entry, begin, end, lane };
+        });
+        return `<div class="sa-day-column" style="height:${height}px" ondragover="event.preventDefault()" ondrop="LMCAssessoria.calendarDrop(event,'${day}',${startHour})">${placements.map(({ entry, begin, end, lane }) =>
+          card(entry, `top:${(begin - startHour * 60) * 1.2}px;height:${Math.max(20, (end - begin) * 1.2)}px;left:calc(${lane * 100 / Math.max(1, lanes.length)}% + 2px);width:calc(${100 / Math.max(1, lanes.length)}% - 4px)`)).join("")}</div>`;
       }).join("");
-      content = `<div class="sa-scroll"><div style="display:grid;grid-template-columns:repeat(${days.length},minmax(145px,1fr));gap:8px">${columns}</div></div>`;
+      content = `<div class="sa-scroll"><div class="sa-timeline ${days.length === 1 ? "sa-single" : ""}" style="--day-count:${days.length}">
+        <div></div>${days.map((day) => `<div class="sa-day-heading">${esc(new Date(`${day}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short", day: "numeric" }))}<br><button type="button" onclick="LMCAssessoria.newForDay('${day}')">+ Demanda</button></div>`).join("")}
+        <small>Sem horário</small>${days.map((day) => `<div>${entries.filter((entry) => entry.day === day && !entry.start).map((entry) => card(entry)).join("")}</div>`).join("")}
+        <div class="sa-hours" style="height:${height}px">${labels}</div>${columns}</div></div>`;
     }
-    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">Demandas e follow-ups usam os mesmos registros da central. Esta versão ainda não inclui grade horária, arrastar, recorrência ou lembretes.</p>${content}</section>`;
+    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">Arraste atividades com horário para reagendar. Altere a duração na demanda. Recorrência e lembretes ainda não estão disponíveis.</p>${content}</section>`;
   }
 
   function renderAssessoria() {
@@ -219,7 +297,7 @@
     }
     const calendarName = window.LMCAuth.currentTenantName() === "Marco Anton" ? "Agenda do Marco — iCloud" : "Agenda do contratante — iCloud";
     $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a></div></div>
-      <p class="note">Versão inicial: anexos, lembretes, recorrências, integração com a agenda geral e os demais módulos ainda não estão disponíveis.</p>
+      <p class="note">Versão inicial: anexos, lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
       <div class="row">${["Visão geral", "Agenda operacional", "Central de demandas", "Follow-ups", "Categorias", "Checklists"].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
       ${section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Categorias" ? categories() : models()}`;
@@ -432,11 +510,15 @@
       const admins = management.admins.filter((admin) => admin.tenantId === tenantId);
       const granted = new Set(grants.map((grant) => grant.user_id));
       const config = state.config || { modalidade: "atendimento", cor: "#79658f" };
+      const startHour = config.modulos?.agendaInicio ?? 8;
+      const endHour = config.modulos?.agendaFim ?? 19;
       show(`<h3>Modalidade e acesso</h3><form id="form">
         <label for="ass-modalidade">Modalidade de prestação de serviços</label><select id="ass-modalidade" name="modalidade">
           ${[["atendimento", "Gestão de atendimento ao cliente"], ["assessoria", "Assessoria executiva e pessoal"], ["integrada", "Gestão integrada"]].map(([key, label]) =>
             `<option value="${key}"${config.modalidade === key ? " selected" : ""}>${label}</option>`).join("")}</select>
         <label for="ass-cor">Cor do contratante</label><input id="ass-cor" name="cor" type="color" value="${esc(config.cor)}">
+        <label for="ass-agenda-inicio">Grade: hora inicial (0 a 23)</label><input id="ass-agenda-inicio" name="agendaInicio" type="number" min="0" max="23" required value="${esc(startHour)}">
+        <label for="ass-agenda-fim">Grade: hora final (1 a 24)</label><input id="ass-agenda-fim" name="agendaFim" type="number" min="1" max="24" required value="${esc(endHour)}">
         <h3>Administradores autorizados</h3><p class="muted">Somente administradores marcados e a superadmin podem acessar a assessoria.</p>
         ${admins.map((admin) => `<label><input type="checkbox" name="admin" value="${esc(admin.id)}" ${granted.has(admin.id) ? "checked" : ""} style="width:auto"> ${esc(admin.email || admin.id)}${admin.active ? "" : " (desativado)"}</label>`).join("") || "<p>Nenhum administrador cadastrado.</p>"}
         <p class="muted">A alteração de modalidade não remove os dados existentes.</p><button class="primary">Salvar</button></form>`);
@@ -445,11 +527,17 @@
         event.preventDefault();
         const values = new FormData(form);
         const selected = new Set(values.getAll("admin"));
+        const agendaInicio = Number(values.get("agendaInicio"));
+        const agendaFim = Number(values.get("agendaFim"));
+        if (!Number.isInteger(agendaInicio) || !Number.isInteger(agendaFim) ||
+          agendaInicio < 0 || agendaFim > 24 || agendaInicio >= agendaFim) {
+          return alert("Informe um intervalo válido para a grade horária.");
+        }
         try {
           form.querySelector("button").disabled = true;
           await execute(db().rpc("salvar_config_assessoria", { p_tenant: tenantId,
             p_modalidade: values.get("modalidade"), p_cor: values.get("cor"),
-            p_modulos: config.modulos || {},
+            p_modulos: { ...(config.modulos || {}), agendaInicio, agendaFim },
             p_conceder: [...selected].filter((id) => !granted.has(id)),
             p_revogar: admins.filter((admin) => granted.has(admin.id) && !selected.has(admin.id)).map((admin) => admin.id) }));
           closeM();
@@ -467,14 +555,73 @@
   window.LMCAssessoria = {
     reset,
     tenantChanged,
+    generalCalendar,
     configure,
     editDemand,
     openDemand,
     editFollowup,
     editModel,
+    async openFromGeneral(id) {
+      if (!state || state.loading) await tenantChanged();
+      if (!enabled()) return alert("Não foi possível abrir a assessoria desta empresa.");
+      page = "Assessoria";
+      section = "Central de demandas";
+      render();
+      await openDemand(id);
+    },
     open() { page = "Assessoria"; section = "Visão geral"; render(); },
     section(name) { section = name; demandFilter = ""; followupFilter = ""; render(); },
     calendarMode(mode) { calendarMode = mode; render(); },
+    calendarFilter(type, value) {
+      if (type === "category") calendarCategory = value;
+      else if (type === "status") calendarStatus = value;
+      render();
+    },
+    calendarDrag(event, index) {
+      const entry = calendarEntries[index];
+      if (!entry?.start) return;
+      draggedEntry = { entry, generation };
+      event.dataTransfer.setData("text/plain", String(index));
+      event.dataTransfer.effectAllowed = "move";
+    },
+    calendarEnd() { draggedEntry = null; },
+    async calendarDrop(event, day, startHour) {
+      event.preventDefault();
+      const text = event.dataTransfer.getData("text/plain");
+      if (!/^\d+$/.test(text)) return;
+      const entry = draggedEntry?.entry;
+      const dragGeneration = draggedEntry?.generation;
+      draggedEntry = null;
+      if (dragGeneration !== generation || entry !== calendarEntries[Number(text)] ||
+        !entry?.start || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+      const offset = event.clientY - event.currentTarget.getBoundingClientRect().top;
+      const startMinutes = startHour * 60 + Math.round(offset / 18) * 15;
+      if (startMinutes < 0 || startMinutes >= 1440) return alert("Selecione um horário válido.");
+      const start = time(startMinutes);
+      let update;
+      let table;
+      if (entry.kind === "Demanda") {
+        const duration = mins(entry.end) - mins(entry.start);
+        const finish = startMinutes + duration;
+        if (finish >= 1440) return alert("A atividade precisa terminar no mesmo dia.");
+        const conflict = state.demands.some((d) => d.id !== entry.id && d.execucao_em === day &&
+          !["Cancelada", "Concluída"].includes(d.status) && d.inicio && d.termino &&
+          mins(d.inicio) < finish && mins(d.termino) > startMinutes);
+        if (conflict && !confirm("Há conflito de horário com outra demanda. Deseja continuar?")) return;
+        table = "assessoria_demandas";
+        update = { execucao_em: day, inicio: start, termino: time(finish) };
+      } else {
+        table = "assessoria_followups";
+        update = { proximo_em: day, horario: start };
+      }
+      try {
+        await execute(db().from(table).update(update).eq("tenant_id", state.tenantId)
+          .eq("id", entry.id).eq("versao", entry.version).select("id").single());
+        await refreshSaved();
+      } catch (error) {
+        alert(`Não foi possível reagendar: ${saveError(error)}`);
+      }
+    },
     calendarSelect(day) { calendarDay = day; calendarMode = "Dia"; render(); },
     calendarToday() { calendarDay = iso(new Date()); render(); },
     calendarShift(amount) {

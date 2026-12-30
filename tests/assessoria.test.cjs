@@ -23,12 +23,24 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     assessoria_modelos: [],
     assessoria_checklist: [],
   };
+  const updates = [];
   class Query {
-    constructor(name) { this.name = name; }
+    constructor(name) { this.name = name; this.filters = []; }
     select() { return this; }
-    eq() { return this; }
+    eq(key, value) { this.filters.push([key, value]); return this; }
     order() { return this; }
-    range(start, end) { return Promise.resolve({ data: records[this.name].slice(start, end + 1), error: null }); }
+    range(start, end) {
+      return Promise.resolve({ data: records[this.name].filter((row) =>
+        this.filters.every(([key, value]) => row[key] === value)).slice(start, end + 1), error: null });
+    }
+    update(row) { this.patch = row; return this; }
+    single() {
+      const row = records[this.name].find((item) => this.filters.every(([key, value]) => item[key] === value));
+      if (!row) return Promise.resolve({ data: null, error: { code: "PGRST116", message: "Não encontrado" } });
+      updates.push({ table: this.name, patch: this.patch, filters: this.filters });
+      Object.assign(row, this.patch, { versao: row.versao + 1 });
+      return Promise.resolve({ data: { id: row.id }, error: null });
+    }
     maybeSingle() { return Promise.resolve({ data: records[this.name][0] || null, error }); }
     then(resolve, reject) { return Promise.resolve({ data: records[this.name], error: null }).then(resolve, reject); }
   }
@@ -50,10 +62,12 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     esc: (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char])),
     iso: (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`,
+    mins: (value) => { const [hours, minutes] = value.split(":").map(Number); return hours * 60 + minutes; },
+    time: (value) => `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`,
   });
   const source = fs.readFileSync(path.join(__dirname, "..", "assessoria.js"), "utf8");
   vm.runInContext(source, context);
-  return { context, elements, window };
+  return { context, elements, window, updates };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -67,7 +81,7 @@ test("assessoria apresenta demandas reais, sinaliza atraso e escapa os dados", a
   const app = setup({
     access: true,
     config: { modalidade: "assessoria" },
-    demands: [{ id: 1, titulo: "<Solicitação>", categoria: "Teste", status: "Recebida", prazo: "2000-01-01T00:00:00Z" }],
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "<Solicitação>", categoria: "Teste", status: "Recebida", prazo: "2000-01-01T00:00:00Z" }],
   });
   await tick();
   assert.equal(app.elements.get("assessoria-nav").hidden, false);
@@ -91,8 +105,8 @@ test("agenda mostra demanda e follow-up vinculados sem inventar horários", asyn
   const app = setup({
     access: true,
     config: { modalidade: "assessoria", cor: "#79658f" },
-    demands: [{ id: 1, titulo: "Atividade", status: "Programada", execucao_em: "2026-06-02", inicio: "09:00:00", termino: "10:00:00" }],
-    followups: [{ demanda_id: 1, proximo_em: "2026-06-02", horario: null, assunto: "Retorno", status: "Pendente" }],
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Programada", execucao_em: "2026-06-02", inicio: "09:00:00", termino: "10:00:00" }],
+    followups: [{ tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02", horario: null, assunto: "Retorno", status: "Pendente" }],
   });
   await tick();
   app.window.LMCAssessoria.open();
@@ -106,9 +120,55 @@ test("agenda mostra demanda e follow-up vinculados sem inventar horários", asyn
 
 test("carregamento busca todas as páginas de demandas", async () => {
   const demands = Array.from({ length: 501 }, (_, index) =>
-    ({ id: index + 1, titulo: `Demanda ${index}`, status: "Recebida" }));
+    ({ id: index + 1, tenant_id: "tenant", titulo: `Demanda ${index}`, status: "Recebida" }));
   const app = setup({ access: true, config: { modalidade: "assessoria" }, demands });
   await tick();
   app.window.LMCAssessoria.open();
   assert.match(app.elements.get("view").innerHTML, /Demandas recebidas[\s\S]*501/);
+});
+
+test("arrastar reagenda a demanda preservando duração e versão", async () => {
+  const app = setup({
+    access: true,
+    config: { modalidade: "assessoria", cor: "#79658f" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Programada",
+      execucao_em: "2026-06-02", inicio: "09:00:00", termino: "10:30:00", versao: 3 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-02");
+  const transfer = { value: "", setData(_kind, value) { this.value = value; }, getData() { return this.value; } };
+  app.window.LMCAssessoria.calendarDrag({ dataTransfer: transfer }, 0);
+  await app.window.LMCAssessoria.calendarDrop({
+    preventDefault() {}, dataTransfer: transfer, clientY: 72,
+    currentTarget: { getBoundingClientRect: () => ({ top: 0 }) },
+  }, "2026-06-03", 8);
+  assert.equal(app.updates.length, 1);
+  assert.deepEqual({ ...app.updates[0].patch }, { execucao_em: "2026-06-03", inicio: "09:00", termino: "10:30" });
+  assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 3));
+});
+
+test("agenda sinaliza conflitos e ignora arrasto de uma visualização antiga", async () => {
+  const app = setup({
+    access: true,
+    config: { modalidade: "assessoria", cor: "#79658f" },
+    demands: [
+      { id: 1, tenant_id: "tenant", titulo: "Primeira", status: "Programada", execucao_em: "2026-06-02", inicio: "09:00:00", termino: "10:00:00", versao: 0 },
+      { id: 2, tenant_id: "tenant", titulo: "Segunda", status: "Recebida", execucao_em: "2026-06-02", inicio: "09:30:00", termino: "10:30:00", versao: 0 },
+    ],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-02");
+  assert.match(app.elements.get("view").innerHTML, /Conflito/);
+  const transfer = { value: "", setData(_kind, value) { this.value = value; }, getData() { return this.value; } };
+  app.window.LMCAssessoria.calendarDrag({ dataTransfer: transfer }, 0);
+  app.window.LMCAssessoria.calendarMode("Semana");
+  await app.window.LMCAssessoria.calendarDrop({
+    preventDefault() {}, dataTransfer: transfer, clientY: 72,
+    currentTarget: { getBoundingClientRect: () => ({ top: 0 }) },
+  }, "2026-06-03", 8);
+  assert.equal(app.updates.length, 0);
 });
