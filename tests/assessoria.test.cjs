@@ -4,9 +4,10 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], routines = [], manualSections = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], routines = [], manualSections = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null, confirmResult = true } = {}) {
   const elements = new Map();
   const alerts = [];
+  const confirmations = [];
   const operations = [];
   let modal = "";
   function element(id) {
@@ -117,7 +118,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   const context = vm.createContext({
     window, document: { createElement: () => element("new"), getElementById: element },
     $: element, page: "Visão geral", render() { element("view").innerHTML = "<p>Conteúdo de atendimento</p>"; }, console,
-    alert(message) { alerts.push(message); }, confirm() { return true; },
+    alert(message) { alerts.push(message); }, confirm(message) { confirmations.push(message); return confirmResult; },
     show(html) { modal = html; }, closeM() {},
     FormData: class {
       constructor(form) { this.values = form.testValues; }
@@ -138,7 +139,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
   });
   const source = fs.readFileSync(path.join(__dirname, "..", "assessoria.js"), "utf8");
   vm.runInContext(source, context);
-  return { context, elements, window, updates, operations, alerts, records, getModal: () => modal };
+  return { context, elements, window, updates, operations, alerts, confirmations, records, getModal: () => modal };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -757,4 +758,128 @@ test("agenda sinaliza conflitos e ignora arrasto de uma visualização antiga", 
     currentTarget: { getBoundingClientRect: () => ({ top: 0 }) },
   }, "2026-06-03", 8);
   assert.equal(app.updates.length, 0);
+});
+
+test("agenda sinaliza conflitos de follow-ups e respeita o término da atividade", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Programada",
+      execucao_em: "2026-06-02", inicio: "09:00", termino: "10:00" }],
+    followups: [
+      { id: "f1", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02", horario: "09:30", assunto: "Dentro", status: "Pendente" },
+      { id: "f2", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02", horario: "10:00", assunto: "No término", status: "Pendente" },
+      { id: "f3", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02", horario: "10:15", assunto: "Mesmo horário 1", status: "Pendente" },
+      { id: "f4", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02", horario: "10:15", assunto: "Mesmo horário 2", status: "Pendente" },
+    ],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-02");
+  const html = app.elements.get("view").innerHTML;
+  assert.match(html, /Demanda · Conflito<strong>Atividade/);
+  assert.match(html, /Follow-up · Conflito<strong>Dentro/);
+  assert.match(html, /Follow-up<strong>No término/);
+  assert.match(html, /Follow-up · Conflito<strong>Mesmo horário 1/);
+  assert.match(html, /Follow-up · Conflito<strong>Mesmo horário 2/);
+});
+
+test("arrasto pede confirmação para conflitos envolvendo follow-ups", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" }, confirmResult: false,
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Programada",
+      execucao_em: "2026-06-02", inicio: "09:00", termino: "10:00", versao: 0 }],
+    followups: [{ id: "f1", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02",
+      horario: "11:00", assunto: "Retorno", status: "Pendente", versao: 0 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-02");
+  const transfer = { value: "", setData(_kind, value) { this.value = value; }, getData() { return this.value; } };
+  const drop = (clientY) => app.window.LMCAssessoria.calendarDrop({
+    preventDefault() {}, dataTransfer: transfer, clientY,
+    currentTarget: { getBoundingClientRect: () => ({ top: 0 }) },
+  }, "2026-06-02", 8);
+  app.window.LMCAssessoria.calendarDrag({ dataTransfer: transfer }, 0);
+  await drop(216);
+  app.window.LMCAssessoria.calendarDrag({ dataTransfer: transfer }, 1);
+  await drop(72);
+  assert.equal(app.confirmations.length, 2);
+  assert.equal(app.updates.length, 0);
+});
+
+test("demanda permite registrar e reabrir com data de conclusão", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Em andamento",
+      recebido_em: "2026-06-01T12:00:00Z", versao: 0 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.editDemand(1);
+  const status = app.elements.get("ass-status");
+  const conclusion = app.elements.get("ass-concluido_em");
+  status.value = "Concluída";
+  status.click();
+  assert.equal(conclusion.disabled, false);
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: "Atividade", recebido_em: "2026-06-01T12:00", status: "Concluída",
+    concluido_em: "2026-06-02T15:30", prazo: "", execucao_em: "", inicio: "", termino: "" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.updates[0].patch.concluido_em, new Date("2026-06-02T15:30").toISOString());
+  app.window.LMCAssessoria.editDemand(1);
+  status.value = "Em andamento";
+  status.click();
+  assert.equal(conclusion.disabled, true);
+  form.testValues = { ...form.testValues, status: "Em andamento" };
+  delete form.testValues.concluido_em;
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.updates[1].patch.concluido_em, null);
+});
+
+test("edições com conflito exigem confirmação antes de salvar", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" }, confirmResult: false,
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Programada",
+      recebido_em: "2026-06-01T12:00:00Z", execucao_em: "2026-06-02", inicio: "09:00", termino: "10:00", versao: 0 }],
+    followups: [{ id: "f1", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-02",
+      horario: "11:00", assunto: "Retorno", status: "Pendente", versao: 0 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.editDemand(1);
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { titulo: "Atividade", recebido_em: "2026-06-01T12:00", status: "Programada",
+    prazo: "", execucao_em: "2026-06-02", inicio: "10:30", termino: "11:30" };
+  await form.onsubmit({ preventDefault() {} });
+  app.window.LMCAssessoria.editFollowup(1, "f1");
+  form.testValues = { proximo_em: "2026-06-02", horario: "09:30", status: "Pendente" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.confirmations.length, 2);
+  assert.equal(app.updates.length, 0);
+});
+
+test("edição preserva segundos da data de conclusão e rejeita data inválida", async () => {
+  const concluded = "2026-06-02T15:30:45.123Z";
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Concluída",
+      recebido_em: "2026-06-01T12:00:00Z", concluido_em: concluded, versao: 0 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.editDemand(1);
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  const local = new Date(concluded);
+  const localValue = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}T${String(local.getHours()).padStart(2, "0")}:${String(local.getMinutes()).padStart(2, "0")}`;
+  form.testValues = { titulo: "Atividade", recebido_em: "2026-06-01T12:00", status: "Concluída",
+    concluido_em: localValue, prazo: "", execucao_em: "", inicio: "", termino: "" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.updates[0].patch.concluido_em, concluded);
+  app.window.LMCAssessoria.editDemand(1);
+  form.testValues.concluido_em = "2026-02-30T15:30";
+  await form.onsubmit({ preventDefault() {} });
+  assert.match(app.alerts.at(-1), /conclusão válidos/);
+  assert.equal(app.updates.length, 1);
 });

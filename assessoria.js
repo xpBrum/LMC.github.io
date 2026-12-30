@@ -324,6 +324,35 @@
         <p class="text">${value(item, "conteudo")}</p></article>`).join("") || "<p>Nenhuma seção cadastrada.</p>"}`;
   }
 
+  function calendarActivities() {
+    return [
+      ...state.demands.filter((d) => d.execucao_em && !["Cancelada", "Concluída"].includes(d.status))
+        .map((d) => ({ day: d.execucao_em, start: d.inicio?.slice(0, 5), end: d.termino?.slice(0, 5),
+          label: d.titulo, demandId: d.id, kind: "Demanda", status: statusLabel(d.status),
+          rawStatus: d.status, category: d.categoria, id: d.id, version: d.versao })),
+      ...state.followups.filter((f) => can("followups") && !["Cancelado", "Concluído"].includes(f.status)).map((f) =>
+        ({ day: f.proximo_em, start: f.horario?.slice(0, 5), label: f.assunto || "Follow-up",
+          demandId: f.demanda_id, kind: "Follow-up", status: f.status, rawStatus: f.status,
+          category: state.demands.find((d) => d.id === f.demanda_id)?.categoria || "", id: f.id, version: f.versao })),
+    ];
+  }
+
+  function calendarConflict(entry, entries = calendarActivities()) {
+    if (!entry.day || !entry.start) return false;
+    const start = mins(entry.start);
+    const end = entry.end ? mins(entry.end) : null;
+    return entries.some((other) => {
+      if (other.day !== entry.day || !other.start ||
+        (entry.id != null && entry.kind === other.kind && entry.id === other.id)) return false;
+      const otherStart = mins(other.start);
+      const otherEnd = other.end ? mins(other.end) : null;
+      if (end !== null && otherEnd !== null) return start < otherEnd && otherStart < end;
+      if (end !== null) return start <= otherStart && otherStart < end;
+      if (otherEnd !== null) return otherStart <= start && start < otherEnd;
+      return start === otherStart;
+    });
+  }
+
   function calendar() {
     if (!calendarDay) calendarDay = iso(new Date());
     const selected = new Date(`${calendarDay}T12:00:00`);
@@ -342,29 +371,17 @@
       days = Array.from({ length: count }, (_, index) =>
         iso(new Date(selected.getFullYear(), selected.getMonth(), index + 1, 12)));
     }
-    const allEntries = [
-      ...state.demands.filter((d) => d.execucao_em && !["Cancelada", "Concluída"].includes(d.status))
-        .map((d) => ({ day: d.execucao_em, start: d.inicio?.slice(0, 5), end: d.termino?.slice(0, 5),
-          label: d.titulo, demandId: d.id, kind: "Demanda", status: statusLabel(d.status),
-          rawStatus: d.status, category: d.categoria, id: d.id, version: d.versao })),
-      ...state.followups.filter((f) => can("followups") && !["Cancelado", "Concluído"].includes(f.status)).map((f) =>
-        ({ day: f.proximo_em, start: f.horario?.slice(0, 5), label: f.assunto || "Follow-up",
-          demandId: f.demanda_id, kind: "Follow-up", status: f.status, rawStatus: f.status,
-          category: state.demands.find((d) => d.id === f.demanda_id)?.categoria || "", id: f.id, version: f.versao })),
-    ].filter((entry) => days.includes(entry.day))
+    const allEntries = calendarActivities().filter((entry) => days.includes(entry.day))
       .sort((a, b) => a.day.localeCompare(b.day) || (a.start || "").localeCompare(b.start || ""));
     const entries = allEntries.filter((entry) => (!calendarCategory || entry.category === calendarCategory)
       && (!calendarStatus || entry.rawStatus === calendarStatus));
     calendarEntries = entries;
-    const conflict = (entry) => entry.kind === "Demanda" && entry.start && entry.end && allEntries.some((other) =>
-      other.kind === "Demanda" && other.id !== entry.id && other.day === entry.day && other.start && other.end
-      && other.start < entry.end && other.end > entry.start);
     const card = (entry, style = "") => {
       const index = entries.indexOf(entry);
       const draggable = entry.start && can(entry.kind === "Demanda" ? "demandas" : "followups");
       return `<button type="button" class="sa-event" ${draggable ? 'draggable="true"' : ""} ondragstart="LMCAssessoria.calendarDrag(event,${index})" ondragend="LMCAssessoria.calendarEnd()"
         style="--event-color:${entry.kind === "Follow-up" ? "#598997" : esc(state.config.cor)};${style}"
-        onclick="LMCAssessoria.openDemand(${entry.demandId})">${esc(entry.start || "Sem horário")} · ${esc(entry.kind)}${conflict(entry) ? " · Conflito" : ""}<strong>${esc(entry.label)}</strong><small>${esc(entry.status)}</small></button>`;
+        onclick="LMCAssessoria.openDemand(${entry.demandId})">${esc(entry.start || "Sem horário")} · ${esc(entry.kind)}${calendarConflict(entry, allEntries) ? " · Conflito" : ""}<strong>${esc(entry.label)}</strong><small>${esc(entry.status)}</small></button>`;
     };
     const controls = `<div class="sa-toolbar"><div class="sa-period"><button type="button" onclick="LMCAssessoria.calendarShift(-1)" aria-label="Período anterior">‹</button><b>${esc(selected.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))}</b><button type="button" onclick="LMCAssessoria.calendarShift(1)" aria-label="Próximo período">›</button><button type="button" onclick="LMCAssessoria.calendarToday()">Hoje</button></div><div class="sa-views">${["Dia", "Semana", "Mês", "Lista"].map((mode) =>
       `<button type="button" aria-pressed="${calendarMode === mode}" onclick="LMCAssessoria.calendarMode('${mode}')">${mode}</button>`).join("")}</div></div>
@@ -409,7 +426,7 @@
         <small>Sem horário</small>${days.map((day) => `<div>${entries.filter((entry) => entry.day === day && !entry.start).map((entry) => card(entry)).join("")}</div>`).join("")}
         <div class="sa-hours" style="height:${height}px">${labels}</div>${columns}</div></div>`;
     }
-    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">${can("demandas") ? "Arraste atividades com horário para reagendar. Altere a duração na demanda." : "Demandas estão disponíveis somente para consulta."} Recorrência e lembretes ainda não estão disponíveis.</p>${content}</section>`;
+    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">${can("demandas") ? "Arraste atividades com horário para reagendar. Altere a duração na demanda." : "Demandas estão disponíveis somente para consulta."} Os conflitos consideram follow-ups no horário informado. Recorrência e lembretes ainda não estão disponíveis.</p>${content}</section>`;
   }
 
   function renderAssessoria() {
@@ -684,7 +701,8 @@
     if (!requireModule("demandas")) return;
     const item = id ? state.demands.find((entry) => entry.id === id) : null;
     if (id && !item) return alert("Demanda não encontrada. Atualize a tela.");
-    const data = item ? { ...item, recebido_em: localDateTime(item.recebido_em), prazo: localDateTime(item.prazo) }
+    const data = item ? { ...item, recebido_em: localDateTime(item.recebido_em), prazo: localDateTime(item.prazo),
+      concluido_em: localDateTime(item.concluido_em) }
       : { recebido_em: localDateTime(new Date().toISOString()), prioridade: "Normal", status: "Recebida", data_tempo: iso(new Date()) };
     if (!item && day) data.execucao_em = day;
     const categoryNames = state.categories.map((c) => c.nome);
@@ -696,11 +714,16 @@
       ${textArea("descricao", "Descrição", data)}${select("prioridade", "Prioridade", ["Baixa", "Normal", "Alta", "Urgente"], data.prioridade)}
       ${field("prazo", "Prazo final", data, "datetime-local")}${field("execucao_em", "Data prevista de execução", data, "date")}
       ${field("inicio", "Início", data, "time")}${field("termino", "Término", data, "time")}
-      ${select("status", "Situação", statuses, data.status)}${field("proxima_acao", "Próxima ação", data)}
+      ${select("status", "Situação", statuses, data.status)}${field("concluido_em", "Conclusão (opcional; automática se vazia)", data, "datetime-local")}${field("proxima_acao", "Próxima ação", data)}
       ${textArea("observacoes", "Observações", data)}${item?.minutos > 0 ? field("minutos", "Tempo anterior sem data (minutos; não incluído no mês)", data, "number") : ""}
       ${item || !can("tempos") ? "" : `${field("tempo_inicial", "Tempo dedicado inicial (minutos, opcional)", data, "number")}${field("data_tempo", "Data do tempo inicial", data, "date")}`}
       <button class="primary">Salvar</button></form>`);
     const form = $("form");
+    const statusInput = $("ass-status");
+    const conclusionInput = $("ass-concluido_em");
+    const syncConclusion = () => { conclusionInput.disabled = statusInput.value !== "Concluída"; };
+    statusInput.addEventListener("change", syncConclusion);
+    syncConclusion();
     form.onsubmit = async (event) => {
       event.preventDefault();
       const { tempo_inicial, data_tempo, ...f } = Object.fromEntries(new FormData(form));
@@ -715,11 +738,21 @@
       if ((f.inicio || f.termino) && (!f.execucao_em || !f.inicio || !f.termino || f.inicio >= f.termino)) {
         return alert("Informe data e horários válidos de início e término.");
       }
+      if (f.status === "Concluída" && f.concluido_em &&
+        (Number.isNaN(new Date(f.concluido_em).getTime()) || localDateTime(new Date(f.concluido_em).toISOString()) !== f.concluido_em)) {
+        return alert("Informe uma data e horário de conclusão válidos.");
+      }
+      if (!["Cancelada", "Concluída"].includes(f.status) &&
+        calendarConflict({ id, kind: "Demanda", day: f.execucao_em, start: f.inicio, end: f.termino }) &&
+        !confirm("Há conflito de horário com outra atividade ou follow-up. Deseja continuar?")) return;
       const row = { ...f, titulo: f.titulo.trim(), tenant_id: state.tenantId,
         recebido_em: new Date(f.recebido_em).toISOString(), prazo: f.prazo ? new Date(f.prazo).toISOString() : null,
         execucao_em: f.execucao_em || null, inicio: f.inicio || null, termino: f.termino || null,
         ...(f.minutos === undefined ? {} : { minutos: Number(f.minutos) }),
-        concluido_em: f.status === "Concluída" ? (item?.concluido_em || new Date().toISOString()) : null };
+        concluido_em: f.status === "Concluída"
+          ? (!f.concluido_em || f.concluido_em === localDateTime(item?.concluido_em)
+            ? item?.concluido_em || new Date().toISOString() : new Date(f.concluido_em).toISOString())
+          : null };
       try {
         form.querySelector("button").disabled = true;
         const table = db().from("assessoria_demandas");
@@ -754,7 +787,7 @@
       const times = state.times.filter((entry) => entry.demanda_id === id)
         .sort((a, b) => b.data.localeCompare(a.data) || a.id.localeCompare(b.id));
       show(`<h3 id="ass-demand-details">Demanda #${id} · ${value(item, "titulo")}</h3>
-        <p>${esc(statusLabel(item.status))}${isLate(item) ? " · Atrasada" : ""} · Prazo: ${esc(showDate(item.prazo))}</p>
+        <p>${esc(statusLabel(item.status))}${isLate(item) ? " · Atrasada" : ""} · Prazo: ${esc(showDate(item.prazo))}${item.concluido_em ? ` · Conclusão: ${esc(showDate(item.concluido_em))}` : ""}</p>
         <p><b>Recebida em:</b> ${esc(showDate(item.recebido_em))} · <b>Solicitante:</b> ${value(item, "solicitante")} · <b>Área:</b> ${value(item, "area")} · <b>Canal:</b> ${value(item, "canal")}</p>
         <p><b>Categoria:</b> ${value(item, "categoria")} · <b>Prioridade:</b> ${value(item, "prioridade")} · <b>Execução:</b> ${esc(showDate(item.execucao_em))} ${value(item, "inicio")} – ${value(item, "termino")}</p>
         <p><b>Descrição:</b> ${value(item, "descricao")}</p><p><b>Próxima ação:</b> ${value(item, "proxima_acao")}</p><p><b>Observações:</b> ${value(item, "observacoes")}</p>
@@ -847,6 +880,9 @@
       event.preventDefault();
       const f = Object.fromEntries(new FormData(form));
       if (!f.proximo_em) return alert("Informe a data do próximo follow-up.");
+      if (!["Cancelado", "Concluído"].includes(f.status) &&
+        calendarConflict({ id: followupId, kind: "Follow-up", day: f.proximo_em, start: f.horario }) &&
+        !confirm("Há conflito de horário com outra atividade ou follow-up. Deseja continuar?")) return;
       const row = { ...f, tenant_id: state.tenantId, demanda_id: demandId,
         ultimo_contato: f.ultimo_contato || null, horario: f.horario || null };
       try {
@@ -1092,16 +1128,14 @@
         const duration = mins(entry.end) - mins(entry.start);
         const finish = startMinutes + duration;
         if (finish >= 1440) return alert("A atividade precisa terminar no mesmo dia.");
-        const conflict = state.demands.some((d) => d.id !== entry.id && d.execucao_em === day &&
-          !["Cancelada", "Concluída"].includes(d.status) && d.inicio && d.termino &&
-          mins(d.inicio) < finish && mins(d.termino) > startMinutes);
-        if (conflict && !confirm("Há conflito de horário com outra demanda. Deseja continuar?")) return;
         table = "assessoria_demandas";
         update = { execucao_em: day, inicio: start, termino: time(finish) };
       } else {
         table = "assessoria_followups";
         update = { proximo_em: day, horario: start };
       }
+      if (calendarConflict({ ...entry, day, start, end: update.termino }) &&
+        !confirm("Há conflito de horário com outra atividade ou follow-up. Deseja continuar?")) return;
       try {
         await execute(db().from(table).update(update).eq("tenant_id", state.tenantId)
           .eq("id", entry.id).eq("versao", entry.version).select("id").single());
