@@ -10,7 +10,7 @@
   const executiveModules = [
     ["agenda", "Agenda operacional"], ["demandas", "Central de demandas"], ["followups", "Follow-ups"],
     ["viagens", "Viagens"], ["rotinas", "Rotinas administrativas"], ["tempos", "Horas trabalhadas"], ["categorias", "Categorias"],
-    ["checklists", "Checklists"], ["contatos", "Contatos"], ["manual", "Manual do contratante"],
+    ["checklists", "Checklists"], ["contatos", "Contatos"], ["documentos", "Documentos"], ["manual", "Manual do contratante"],
     ["relatorios", "Relatórios"], ["icloud", "Acesso ao iCloud"],
   ];
   const legacyModules = [
@@ -32,6 +32,7 @@
   let demandView = 0;
   let timeMonth = "";
   let reportMonth = "";
+  let documentRequest = 0;
 
   const attachmentTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp",
     "text/plain", "text/csv", "application/msword", "application/vnd.ms-excel",
@@ -75,6 +76,7 @@
     attachments = [];
     attachmentDemand = null;
     demandView++;
+    documentRequest++;
     timeMonth = "";
     reportMonth = "";
     tripFilter = "";
@@ -90,7 +92,7 @@
     const tenantId = current();
     if (!tenantId) return;
     const request = generation;
-    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], routines: [], manualSections: [], error: "" };
+    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], routines: [], manualSections: [], documents: null, documentsError: "", error: "" };
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = !superadmin();
     render();
@@ -352,6 +354,17 @@
         <p class="text">${value(item, "conteudo")}</p></article>`).join("") || "<p>Nenhuma seção cadastrada.</p>"}`;
   }
 
+  function documents() {
+    const form = `<form id="ass-document-form" onsubmit="LMCAssessoria.uploadDocument(event)">
+      <label for="ass-document-file">Arquivo</label><input id="ass-document-file" name="arquivo" type="file" required>
+      <button type="submit" class="primary">Enviar documento</button></form>
+      <p class="muted">Arquivos privados de até 10 MB: PDF, imagens JPEG/PNG/WebP, texto, CSV, Word e Excel.</p>`;
+    if (state.documentsError) return `<h3>Documentos</h3>${form}<p role="alert">${esc(state.documentsError)}</p><button type="button" onclick="LMCAssessoria.refreshDocuments()">Tentar novamente</button>`;
+    if (!state.documents) return `<h3>Documentos</h3>${form}<p role="status">Carregando documentos…</p>`;
+    return `<h3>Documentos</h3>${form}${state.documents.map((file, index) =>
+      `<div class="panel row between"><span>${esc(file.name)}</span><div><button type="button" onclick="LMCAssessoria.downloadDocument(${index})">Baixar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteDocument(${index})">Excluir</button></div></div>`).join("") || "<p>Nenhum documento cadastrado.</p>"}`;
+  }
+
   function calendarActivities() {
     return [
       ...state.demands.filter((d) => d.execucao_em && !["Cancelada", "Concluída"].includes(d.status))
@@ -478,10 +491,10 @@
     const sectionModule = executiveModules.find(([, label]) => label === section);
     const allowedSection = section === "Visão geral" || (sectionModule && can(sectionModule[0]));
     $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}${can("icloud") ? `<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a>` : ""}</div></div>
-      <p class="note">Versão inicial: lembretes, recorrências e os demais módulos ainda não estão disponíveis.</p>
+      <p class="note">Versão inicial: lembretes e recorrências ainda não estão disponíveis.</p>
       <div class="row">${["Visão geral", ...executiveModules.filter(([key]) => key !== "icloud" && can(key)).map(([, label]) => label)].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
-      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : section === "Manual do contratante" ? manual() : section === "Relatórios" ? reports() : models()}`;
+      ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : section === "Documentos" ? documents() : section === "Manual do contratante" ? manual() : section === "Relatórios" ? reports() : models()}`;
   }
 
   function categories() {
@@ -717,6 +730,36 @@
       }
       if (data.length < 500) return result;
     }
+  }
+
+  async function refreshDocuments() {
+    if (!requireModule("documentos")) return;
+    const tenantId = state.tenantId;
+    const request = generation;
+    const view = ++documentRequest;
+    state.documents = null;
+    state.documentsError = "";
+    if (section === "Documentos") render();
+    try {
+      const result = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await db().storage.from("assessoria-anexos").list(tenantId, {
+          limit: 500, offset, search: "doc_", sortBy: { column: "name", order: "asc" },
+        });
+        if (error) throw error;
+        if (request !== generation || view !== documentRequest || current() !== tenantId) return;
+        for (const file of data) {
+          const match = file.name.match(/^doc_[0-9a-f-]{36}_([A-Za-z0-9_-]+)$/);
+          if (match) result.push({ path: `${tenantId}/${file.name}`, name: decodeFilename(match[1]) });
+        }
+        if (data.length < 500) break;
+      }
+      state.documents = result;
+    } catch (error) {
+      if (request !== generation || view !== documentRequest || current() !== tenantId) return;
+      state.documentsError = `Não foi possível carregar os documentos: ${error.message}`;
+    }
+    if (section === "Documentos") render();
   }
 
   async function recordAttachment(tenantId, demandId, action, name) {
@@ -1000,6 +1043,57 @@
     editContact,
     editRoutine,
     editManualSection,
+    refreshDocuments,
+    async uploadDocument(event) {
+      event.preventDefault();
+      if (!requireModule("documentos")) return;
+      const form = event.target;
+      const file = form.elements.namedItem("arquivo").files[0];
+      if (!file) return alert("Selecione um arquivo.");
+      if (!attachmentTypes.has(file.type)) return alert("Tipo de arquivo não permitido. Use PDF, imagem, texto, CSV, Word ou Excel.");
+      if (file.size > 10485760) return alert("O arquivo deve ter no máximo 10 MB.");
+      let encoded;
+      try { encoded = encodeFilename(file.name); } catch (error) { return alert(error.message); }
+      const tenantId = state.tenantId;
+      const request = generation;
+      const path = `${tenantId}/doc_${window.crypto.randomUUID()}_${encoded}`;
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        await execute(db().storage.from("assessoria-anexos").upload(path, file, { contentType: file.type, upsert: false }));
+      } catch (error) {
+        button.disabled = false;
+        return alert(`Não foi possível confirmar o envio: ${error.message}. Atualize a lista antes de tentar novamente.`);
+      }
+      if (request === generation && current() === tenantId) await refreshDocuments();
+    },
+    async downloadDocument(index) {
+      if (!requireModule("documentos")) return;
+      const file = state.documents?.[index];
+      if (!file) return alert("Documento não encontrado. Atualize a lista.");
+      try {
+        const { data, error } = await db().storage.from("assessoria-anexos").createSignedUrl(file.path, 60, { download: file.name });
+        if (error) throw error;
+        const link = document.createElement("a");
+        link.href = data.signedUrl;
+        link.download = file.name;
+        link.rel = "noopener noreferrer";
+        link.click();
+      } catch (error) { alert(`Não foi possível baixar o documento: ${error.message}`); }
+    },
+    async deleteDocument(index) {
+      if (!requireModule("documentos")) return;
+      const file = state.documents?.[index];
+      if (!file) return alert("Documento não encontrado. Atualize a lista.");
+      if (!confirm(`Excluir o documento "${file.name}"?`)) return;
+      const tenantId = state.tenantId;
+      const request = generation;
+      try {
+        const removed = await execute(db().storage.from("assessoria-anexos").remove([file.path]));
+        if (!removed?.some((entry) => entry.name === file.path)) throw new Error("A exclusão não foi confirmada.");
+      } catch (error) { return alert(`Não foi possível confirmar a exclusão: ${error.message}`); }
+      if (request === generation && current() === tenantId) await refreshDocuments();
+    },
     async uploadAttachment(event, id) {
       event.preventDefault();
       if (!requireModule("demandas")) return;
@@ -1078,6 +1172,7 @@
       const module = executiveModules.find(([, label]) => label === name);
       if (name !== "Visão geral" && (!module || !requireModule(module[0]))) return;
       section = name; demandFilter = ""; followupFilter = ""; tripFilter = ""; render();
+      if (name === "Documentos") void refreshDocuments();
     },
     tripFilter(status) {
       if (status && !tripStatuses.includes(status)) return alert("Informe uma situação válida.");

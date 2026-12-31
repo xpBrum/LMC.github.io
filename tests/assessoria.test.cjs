@@ -937,3 +937,40 @@ test("relatórios respeitam os módulos desativados", async () => {
   app.window.LMCAssessoria.section("Relatórios");
   assert.match(app.alerts.at(-1), /desativado/);
 });
+
+test("documentos privados permitem envio, download e exclusão sem misturar anexos", async () => {
+  const files = ["tenant/1_00000000-0000-4000-8000-000000000301_YW5leG8ucGRm"];
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, files });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Documentos");
+  await tick();
+  assert.match(app.elements.get("view").innerHTML, /Nenhum documento cadastrado/);
+  const form = app.context.document.getElementById("ass-document-form");
+  form.elements = { namedItem: () => ({ files: [{ name: "<contrato>.pdf", type: "application/pdf", size: 12 }] }) };
+  form.querySelector = () => ({ disabled: false });
+  await app.window.LMCAssessoria.uploadDocument({ preventDefault() {}, target: form });
+  assert.match(app.elements.get("view").innerHTML, /&lt;contrato&gt;\.pdf/);
+  assert.doesNotMatch(app.elements.get("view").innerHTML, /anexo\.pdf/);
+  await app.window.LMCAssessoria.downloadDocument(0);
+  assert.equal(app.operations.at(-1).action, "download");
+  assert.equal(app.operations.at(-1).seconds, 60);
+  app.window.LMCAssessoria.section("Documentos");
+  await tick();
+  await app.window.LMCAssessoria.deleteDocument(0);
+  assert.equal(files.length, 1);
+  assert.match(app.elements.get("view").innerHTML, /Nenhum documento cadastrado/);
+});
+
+test("documentos informam falha de listagem e respeitam módulo desativado", async () => {
+  const app = setup({ access: true, config: { modalidade: "assessoria" }, storageError: { message: "falha de teste" } });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Documentos");
+  await tick();
+  assert.match(app.elements.get("view").innerHTML, /Não foi possível carregar os documentos: falha de teste/);
+  app.records.assessoria_config[0].modulos = { documentos: false };
+  await app.window.LMCAssessoria.tenantChanged();
+  app.window.LMCAssessoria.section("Documentos");
+  assert.match(app.alerts.at(-1), /desativado/);
+});
