@@ -467,7 +467,7 @@
         <small>Sem horário</small>${days.map((day) => `<div>${entries.filter((entry) => entry.day === day && !entry.start).map((entry) => card(entry)).join("")}</div>`).join("")}
         <div class="sa-hours" style="height:${height}px">${labels}</div>${columns}</div></div>`;
     }
-    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">${can("demandas") ? "Arraste atividades com horário para reagendar. Altere a duração na demanda." : "Demandas estão disponíveis somente para consulta."} Os conflitos consideram follow-ups no horário informado. Recorrência e lembretes ainda não estão disponíveis.</p>${content}</section>`;
+    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">${can("demandas") ? "Arraste atividades com horário para reagendar. Altere a duração na demanda." : "Demandas estão disponíveis somente para consulta."} Os conflitos consideram follow-ups no horário informado. Com notificações ativadas, atividades com horário geram lembrete aproximadamente 30 minutos antes, no horário de Brasília. Recorrências ainda não estão disponíveis.</p>${content}</section>`;
   }
 
   function renderAssessoria() {
@@ -491,7 +491,7 @@
     const sectionModule = executiveModules.find(([, label]) => label === section);
     const allowedSection = section === "Visão geral" || (sectionModule && can(sectionModule[0]));
     $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}${can("icloud") ? `<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a>` : ""}</div></div>
-      <p class="note">Versão inicial: lembretes e recorrências ainda não estão disponíveis.</p>
+      <p class="note">Versão inicial: recorrências ainda não estão disponíveis.</p>
       <div class="row">${["Visão geral", ...executiveModules.filter(([key]) => key !== "icloud" && can(key)).map(([, label]) => label)].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
       ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : section === "Documentos" ? documents() : section === "Manual do contratante" ? manual() : section === "Relatórios" ? reports() : models()}`;
