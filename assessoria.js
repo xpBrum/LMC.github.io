@@ -92,7 +92,7 @@
     const tenantId = current();
     if (!tenantId) return;
     const request = generation;
-    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], routines: [], manualSections: [], documents: null, documentsError: "", error: "" };
+    state = { tenantId, loading: true, config: null, access: false, demands: [], followups: [], categories: [], models: [], checklist: [], times: [], trips: [], contacts: [], routines: [], manualSections: [], series: [], occurrences: [], documents: null, documentsError: "", error: "" };
     const nav = document.getElementById("assessoria-nav");
     if (nav) nav.hidden = !superadmin();
     render();
@@ -131,9 +131,11 @@
       fetchRows("assessoria_contatos", "nome", tenantId, request),
       fetchRows("assessoria_rotinas", "titulo", tenantId, request),
       fetchRows("assessoria_manual", "titulo", tenantId, request),
+      fetchRows("assessoria_series", "inicio_em", tenantId, request),
+      fetchRows("assessoria_ocorrencias", "data", tenantId, request),
     ]);
     if (request !== generation || tenantId !== current()) return;
-    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times, state.trips, state.contacts, state.routines, state.manualSections] = records;
+    [state.demands, state.followups, state.categories, state.models, state.checklist, state.times, state.trips, state.contacts, state.routines, state.manualSections, state.series, state.occurrences] = records;
   }
 
   async function fetchRows(table, order, tenantId, request, ascending = true, demandId = null) {
@@ -162,15 +164,18 @@
         if (data.length < 500) return result;
       }
     }
-    const [demands, followups, configs] = await Promise.all([
-      readAll("assessoria_demandas", "id,tenant_id,titulo,status,execucao_em,inicio,termino"),
+    const [demands, followups, configs, series, occurrences] = await Promise.all([
+      readAll("assessoria_demandas", "id,tenant_id,titulo,status,execucao_em,inicio,termino,categoria"),
       readAll("assessoria_followups", "id,tenant_id,demanda_id,assunto,status,proximo_em,horario"),
       readAll("assessoria_config", "tenant_id,modalidade,cor,modulos", "tenant_id"),
+      readAll("assessoria_series", "*"),
+      readAll("assessoria_ocorrencias", "*"),
     ]);
     const configByTenant = Object.fromEntries(configs.map((config) => [config.tenant_id, config]));
     const colors = Object.fromEntries(configs.filter((c) => c.modalidade !== "atendimento").map((c) => [c.tenant_id, c.cor]));
     const events = [
-      ...demands.filter((d) => colors[d.tenant_id] && d.execucao_em && !["Concluída", "Cancelada"].includes(d.status)).map((d) => ({
+      ...demands.filter((d) => colors[d.tenant_id] && d.execucao_em && !["Concluída", "Cancelada"].includes(d.status) &&
+        !series.some((s) => s.tenant_id === d.tenant_id && s.demanda_id === d.id)).map((d) => ({
         tenantId: d.tenant_id, date: d.execucao_em, start: d.inicio?.slice(0, 5) || "",
         end: d.termino?.slice(0, 5) || "", client: d.titulo, kind: "Demanda",
         status: d.status, source: "assessoria", demandId: d.id,
@@ -182,7 +187,47 @@
         status: f.status, source: "assessoria", demandId: f.demanda_id,
       })),
     ];
-    return { events, colors };
+    return { events, colors, series: series.filter((s) => colors[s.tenant_id]), occurrences, demands };
+  }
+
+  function recurrenceMatches(series, day) {
+    if (!day || day < series.inicio_em || (series.fim_em && day > series.fim_em)) return false;
+    if (series.frequencia === "Diária") return true;
+    if (series.frequencia === "Semanal") return (Date.parse(`${day}T00:00:00Z`) - Date.parse(`${series.inicio_em}T00:00:00Z`)) % (7 * 86400000) === 0;
+    return series.frequencia === "Mensal" && day.slice(-2) === series.inicio_em.slice(-2);
+  }
+
+  function expandRecurrences(series, occurrences, demands, days) {
+    const visible = new Set(days);
+    const demandsById = new Map(demands.map((d) => [`${d.tenant_id}:${d.id}`, d]));
+    const bySeries = new Map();
+    for (const occurrence of occurrences) {
+      if (!bySeries.has(occurrence.serie_id)) bySeries.set(occurrence.serie_id, new Map());
+      bySeries.get(occurrence.serie_id).set(occurrence.original_em, occurrence);
+    }
+    return series.flatMap((s) => {
+      const demand = demandsById.get(`${s.tenant_id}:${s.demanda_id}`);
+      if (!demand || ["Concluída", "Cancelada"].includes(demand.status)) return [];
+      const changes = bySeries.get(s.id) || new Map();
+      const originals = new Set([...days, ...[...changes.values()].filter((o) => visible.has(o.data)).map((o) => o.original_em)]);
+      return [...originals].filter((day) => recurrenceMatches(s, day)).flatMap((day) => {
+        const change = changes.get(day);
+        const actual = change?.data || day;
+        if (change?.cancelada || !visible.has(actual)) return [];
+        return [{ tenantId: s.tenant_id, day: actual, start: (change ? change.inicio : s.inicio)?.slice(0, 5),
+          end: (change ? change.termino : s.termino)?.slice(0, 5), label: demand.titulo, demandId: demand.id,
+          kind: "Recorrência", status: statusLabel(demand.status), rawStatus: demand.status, category: demand.categoria || "",
+          id: `${s.id}:${day}`, seriesId: s.id, original: day, version: s.versao }];
+      });
+    });
+  }
+
+  function expandGeneral(data, tenantId, days) {
+    return expandRecurrences((data.series || []).filter((s) => s.tenant_id === tenantId),
+      data.occurrences || [], data.demands || [], days).map((entry) => ({
+      tenantId, date: entry.day, start: entry.start || "", end: entry.end || "", client: entry.label,
+      kind: entry.kind, status: entry.rawStatus, source: "assessoria", demandId: entry.demandId,
+    }));
   }
 
   function statusLabel(status) {
@@ -238,11 +283,24 @@
       ["Follow-ups atrasados", delayed.length, "followups-atrasados"],
     );
     if (can("viagens")) tiles.push(["Viagens em planejamento", state.trips.filter((trip) => trip.status === "Em planejamento").length, "viagens-planejamento"]);
+    const recurringUpcoming = state.series.flatMap((series) => {
+      const start = series.inicio_em > today ? series.inicio_em : today;
+      const date = new Date(`${start}T12:00:00`);
+      const days = Array.from({ length: 62 }, (_, index) =>
+        iso(new Date(date.getFullYear(), date.getMonth(), date.getDate() + index, 12)));
+      for (const occurrence of state.occurrences) {
+        if (occurrence.serie_id === series.id && occurrence.data >= today) days.push(occurrence.data);
+      }
+      return expandRecurrences([series], state.occurrences, demands, days).map((entry) =>
+        ({ day: entry.day, time: entry.start || "", end: entry.end || "", label: entry.label, kind: entry.kind, id: entry.demandId }));
+    });
     const upcoming = [
-      ...demands.filter((d) => d.execucao_em >= today && !["Concluída", "Cancelada"].includes(d.status))
+      ...demands.filter((d) => d.execucao_em >= today && !["Concluída", "Cancelada"].includes(d.status) &&
+        !state.series.some((s) => s.demanda_id === d.id))
         .map((d) => ({ day: d.execucao_em, time: d.inicio?.slice(0, 5) || "", end: d.termino?.slice(0, 5) || "", label: d.titulo, kind: "Demanda", id: d.id })),
       ...state.followups.filter((f) => can("followups") && f.proximo_em >= today && !["Concluído", "Cancelado"].includes(f.status))
         .map((f) => ({ day: f.proximo_em, time: f.horario?.slice(0, 5) || "", label: f.assunto || "Follow-up", kind: "Follow-up", id: f.demanda_id })),
+      ...recurringUpcoming,
     ].filter((activity) => activity.day !== today || !activity.time
       || new Date(`${activity.day}T${activity.end || activity.time}`).getTime() >= now)
       .sort((a, b) => a.day.localeCompare(b.day) || (a.time || "99:99").localeCompare(b.time || "99:99"));
@@ -365,9 +423,10 @@
       `<div class="panel row between"><span>${esc(file.name)}</span><div><button type="button" onclick="LMCAssessoria.downloadDocument(${index})">Baixar</button> <button type="button" class="danger" onclick="LMCAssessoria.deleteDocument(${index})">Excluir</button></div></div>`).join("") || "<p>Nenhum documento cadastrado.</p>"}`;
   }
 
-  function calendarActivities() {
+  function calendarActivities(days) {
     return [
-      ...state.demands.filter((d) => d.execucao_em && !["Cancelada", "Concluída"].includes(d.status))
+      ...state.demands.filter((d) => d.execucao_em && !["Cancelada", "Concluída"].includes(d.status) &&
+        !state.series.some((s) => s.demanda_id === d.id))
         .map((d) => ({ day: d.execucao_em, start: d.inicio?.slice(0, 5), end: d.termino?.slice(0, 5),
           label: d.titulo, demandId: d.id, kind: "Demanda", status: statusLabel(d.status),
           rawStatus: d.status, category: d.categoria, id: d.id, version: d.versao })),
@@ -375,10 +434,11 @@
         ({ day: f.proximo_em, start: f.horario?.slice(0, 5), label: f.assunto || "Follow-up",
           demandId: f.demanda_id, kind: "Follow-up", status: f.status, rawStatus: f.status,
           category: state.demands.find((d) => d.id === f.demanda_id)?.categoria || "", id: f.id, version: f.versao })),
+      ...expandRecurrences(state.series, state.occurrences, state.demands, days),
     ];
   }
 
-  function calendarConflict(entry, entries = calendarActivities()) {
+  function calendarConflict(entry, entries = calendarActivities([entry.day])) {
     if (!entry.day || !entry.start) return false;
     const start = mins(entry.start);
     const end = entry.end ? mins(entry.end) : null;
@@ -412,17 +472,19 @@
       days = Array.from({ length: count }, (_, index) =>
         iso(new Date(selected.getFullYear(), selected.getMonth(), index + 1, 12)));
     }
-    const allEntries = calendarActivities().filter((entry) => days.includes(entry.day))
+    const allEntries = calendarActivities(days).filter((entry) => days.includes(entry.day))
       .sort((a, b) => a.day.localeCompare(b.day) || (a.start || "").localeCompare(b.start || ""));
     const entries = allEntries.filter((entry) => (!calendarCategory || entry.category === calendarCategory)
       && (!calendarStatus || entry.rawStatus === calendarStatus));
     calendarEntries = entries;
     const card = (entry, style = "") => {
       const index = entries.indexOf(entry);
-      const draggable = entry.start && can(entry.kind === "Demanda" ? "demandas" : "followups");
+      const draggable = entry.start && can(entry.kind === "Follow-up" ? "followups" : "demandas");
+      const meeting = entry.kind !== "Follow-up" && entry.category === "Reunião corporativa";
+      const label = meeting ? `Reunião${entry.kind === "Recorrência" ? " · Recorrência" : ""}` : entry.kind;
       return `<button type="button" class="sa-event" ${draggable ? 'draggable="true"' : ""} ondragstart="LMCAssessoria.calendarDrag(event,${index})" ondragend="LMCAssessoria.calendarEnd()"
-        style="--event-color:${entry.kind === "Follow-up" ? "#598997" : esc(state.config.cor)};${style}"
-        onclick="LMCAssessoria.openDemand(${entry.demandId})">${esc(entry.start || "Sem horário")} · ${esc(entry.kind)}${calendarConflict(entry, allEntries) ? " · Conflito" : ""}<strong>${esc(entry.label)}</strong><small>${esc(entry.status)}</small></button>`;
+        style="--event-color:${entry.kind === "Follow-up" ? "#598997" : meeting ? "#a66e78" : esc(state.config.cor)};${style}"
+        onclick="LMCAssessoria.${entry.kind === "Recorrência" ? `openOccurrence(${index})` : `openDemand(${entry.demandId})`}">${esc(entry.start || "Sem horário")} · ${esc(label)}${calendarConflict(entry, allEntries) ? " · Conflito" : ""}<strong>${esc(entry.label)}</strong><small>${esc(entry.status)}</small></button>`;
     };
     const controls = `<div class="sa-toolbar"><div class="sa-period"><button type="button" onclick="LMCAssessoria.calendarShift(-1)" aria-label="Período anterior">‹</button><b>${esc(selected.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))}</b><button type="button" onclick="LMCAssessoria.calendarShift(1)" aria-label="Próximo período">›</button><button type="button" onclick="LMCAssessoria.calendarToday()">Hoje</button></div><div class="sa-views">${["Dia", "Semana", "Mês", "Lista"].map((mode) =>
       `<button type="button" aria-pressed="${calendarMode === mode}" onclick="LMCAssessoria.calendarMode('${mode}')">${mode}</button>`).join("")}</div></div>
@@ -467,7 +529,7 @@
         <small>Sem horário</small>${days.map((day) => `<div>${entries.filter((entry) => entry.day === day && !entry.start).map((entry) => card(entry)).join("")}</div>`).join("")}
         <div class="sa-hours" style="height:${height}px">${labels}</div>${columns}</div></div>`;
     }
-    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">${can("demandas") ? "Arraste atividades com horário para reagendar. Altere a duração na demanda." : "Demandas estão disponíveis somente para consulta."} Os conflitos consideram follow-ups no horário informado. Com notificações ativadas, atividades com horário geram lembrete aproximadamente 30 minutos antes, no horário de Brasília. Recorrências ainda não estão disponíveis.</p>${content}</section>`;
+    return `<h3>Agenda operacional</h3><section class="sa-calendar">${controls}<p class="muted">${can("demandas") ? "Arraste atividades com horário para reagendar. Altere a duração na demanda ou ocorrência." : "Demandas estão disponíveis somente para consulta."} Os conflitos consideram follow-ups no horário informado. Com notificações ativadas, atividades com horário geram lembrete aproximadamente 30 minutos antes, no horário de Brasília.</p>${content}</section>`;
   }
 
   function renderAssessoria() {
@@ -491,7 +553,6 @@
     const sectionModule = executiveModules.find(([, label]) => label === section);
     const allowedSection = section === "Visão geral" || (sectionModule && can(sectionModule[0]));
     $("view").innerHTML = `<div class="row between"><div><h2>Assessoria executiva e pessoal</h2><p class="muted">${esc(window.LMCAuth.currentTenantName())}</p></div><div class="row">${configButton}${can("icloud") ? `<a href="https://www.icloud.com/calendar/" target="_blank" rel="noopener noreferrer">${calendarName}</a>` : ""}</div></div>
-      <p class="note">Versão inicial: recorrências ainda não estão disponíveis.</p>
       <div class="row">${["Visão geral", ...executiveModules.filter(([key]) => key !== "icloud" && can(key)).map(([, label]) => label)].map((name) =>
         `<button type="button" ${section === name ? 'class="primary"' : ""} onclick="LMCAssessoria.section('${name}')">${name}</button>`).join("")}</div>
       ${!allowedSection ? '<p role="alert">Este módulo está desativado para o contratante.</p>' : section === "Visão geral" ? dashboard() : section === "Agenda operacional" ? calendar() : section === "Central de demandas" ? demands() : section === "Follow-ups" ? followups() : section === "Viagens" ? trips() : section === "Rotinas administrativas" ? routines() : section === "Horas trabalhadas" ? workTimes() : section === "Categorias" ? categories() : section === "Contatos" ? contacts() : section === "Documentos" ? documents() : section === "Manual do contratante" ? manual() : section === "Relatórios" ? reports() : models()}`;
@@ -813,7 +874,7 @@
         (Number.isNaN(new Date(f.concluido_em).getTime()) || localDateTime(new Date(f.concluido_em).toISOString()) !== f.concluido_em)) {
         return alert("Informe uma data e horário de conclusão válidos.");
       }
-      if (!["Cancelada", "Concluída"].includes(f.status) &&
+      if (!state.series.some((s) => s.demanda_id === id) && !["Cancelada", "Concluída"].includes(f.status) &&
         calendarConflict({ id, kind: "Demanda", day: f.execucao_em, start: f.inicio, end: f.termino }) &&
         !confirm("Há conflito de horário com outra atividade ou follow-up. Deseja continuar?")) return;
       const row = { ...f, titulo: f.titulo.trim(), tenant_id: state.tenantId,
@@ -834,6 +895,96 @@
         await refreshSaved();
       } catch (error) {
         alert(`Não foi possível salvar a demanda: ${saveError(error)}`);
+        form.querySelector("button").disabled = false;
+      }
+    };
+  }
+
+  function editSeries(demandId) {
+    if (!requireModule("agenda") || !requireModule("demandas")) return;
+    const demand = state.demands.find((item) => item.id === demandId);
+    if (!demand) return alert("Demanda não encontrada. Atualize a tela.");
+    const series = state.series.find((item) => item.demanda_id === demandId);
+    const data = series || { frequencia: "Semanal", inicio_em: demand.execucao_em || iso(new Date()),
+      fim_em: "", inicio: demand.inicio?.slice(0, 5) || "", termino: demand.termino?.slice(0, 5) || "" };
+    const changes = series ? state.occurrences.filter((o) => o.serie_id === series.id)
+      .sort((a, b) => a.original_em.localeCompare(b.original_em)) : [];
+    show(`<h3>${series ? "Editar" : "Criar"} série recorrente · demanda #${demandId}</h3>
+      <form id="form">${select("frequencia", "Repetição", ["Diária", "Semanal", "Mensal"], data.frequencia)}
+      ${field("inicio_em", "Primeira data", data, "date")}${field("fim_em", "Última data (opcional)", data, "date")}
+      ${field("inicio", "Início (opcional)", data, "time")}${field("termino", "Término (opcional)", data, "time")}
+      <p class="muted">A repetição mensal ocorre no mesmo dia do mês; meses sem esse dia são ignorados. Alterações individuais são mantidas e só se aplicam se sua data original pertencer à série.</p>
+      <button class="primary">Salvar série</button></form>
+      ${series ? `<button type="button" class="danger" onclick="LMCAssessoria.deleteSeries('${series.id}')">Excluir série</button>
+      <h3>Alterações individuais</h3>${changes.map((o) => `<div class="panel">${esc(showDate(o.original_em))} → ${o.cancelada ? "Cancelada" : esc(showDate(o.data))} <button type="button" onclick="LMCAssessoria.editOccurrence('${series.id}','${o.original_em}')">Editar</button> <button type="button" onclick="LMCAssessoria.restoreOccurrence('${o.id}')">Restaurar padrão</button></div>`).join("") || "<p>Nenhuma alteração individual.</p>"}` : ""}`);
+    const form = $("form");
+    const tenantId = state.tenantId;
+    const request = generation;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const f = Object.fromEntries(new FormData(form));
+      if (!["Diária", "Semanal", "Mensal"].includes(f.frequencia) || !validDay(f.inicio_em) ||
+        (f.fim_em && (!validDay(f.fim_em) || f.fim_em < f.inicio_em))) return alert("Informe frequência e datas válidas para a série.");
+      if ((f.inicio || f.termino) && (!f.inicio || !f.termino || f.inicio >= f.termino)) {
+        return alert("Informe horários válidos de início e término, ou deixe ambos vazios.");
+      }
+      const row = { tenant_id: tenantId, demanda_id: demandId, frequencia: f.frequencia,
+        inicio_em: f.inicio_em, fim_em: f.fim_em || null, inicio: f.inicio || null, termino: f.termino || null };
+      try {
+        form.querySelector("button").disabled = true;
+        const table = db().from("assessoria_series");
+        await execute(series ? table.update(row).eq("tenant_id", tenantId).eq("id", series.id).eq("versao", series.versao).select("id").single()
+          : table.insert(row).select("id").single());
+        if (request !== generation || current() !== tenantId) return;
+        closeM();
+        if (await refreshSaved()) await openDemand(demandId);
+      } catch (error) {
+        alert(`Não foi possível salvar a série: ${saveError(error)}`);
+        form.querySelector("button").disabled = false;
+      }
+    };
+  }
+
+  async function saveOccurrence(series, original, values) {
+    const previous = state.occurrences.find((o) => o.serie_id === series.id && o.original_em === original);
+    const row = { tenant_id: state.tenantId, serie_id: series.id, original_em: original, ...values };
+    const table = db().from("assessoria_ocorrencias");
+    await execute(previous ? table.update(row).eq("tenant_id", state.tenantId).eq("id", previous.id).eq("versao", previous.versao).select("id").single()
+      : table.insert(row).select("id").single());
+  }
+
+  function editOccurrence(seriesId, original) {
+    if (!requireModule("agenda") || !requireModule("demandas")) return;
+    const series = state.series.find((item) => item.id === seriesId);
+    if (!series || !recurrenceMatches(series, original)) return alert("Esta data não pertence à série atual. Restaure o padrão na configuração da série.");
+    const previous = state.occurrences.find((item) => item.serie_id === seriesId && item.original_em === original);
+    const data = previous || { data: original, inicio: series.inicio?.slice(0, 5) || "", termino: series.termino?.slice(0, 5) || "", cancelada: false };
+    show(`<h3>Editar ocorrência de ${esc(showDate(original))}</h3><form id="form">
+      ${field("data", "Data", data, "date")}${field("inicio", "Início", data, "time")}${field("termino", "Término", data, "time")}
+      ${select("situacao", "Situação", ["Ativa", "Cancelada"], data.cancelada ? "Cancelada" : "Ativa")}<button class="primary">Salvar ocorrência</button></form>`);
+    const form = $("form");
+    const tenantId = state.tenantId;
+    const request = generation;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const f = Object.fromEntries(new FormData(form));
+      if (!validDay(f.data)) return alert("Informe uma data válida.");
+      if (!["Ativa", "Cancelada"].includes(f.situacao)) return alert("Informe uma situação válida.");
+      if ((f.inicio || f.termino) && (!f.inicio || !f.termino || f.inicio >= f.termino)) {
+        return alert("Informe horários válidos de início e término, ou deixe ambos vazios.");
+      }
+      const values = { data: f.data, inicio: f.inicio || null, termino: f.termino || null, cancelada: f.situacao === "Cancelada" };
+      if (!values.cancelada && calendarConflict({ id: `${seriesId}:${original}`, kind: "Recorrência",
+        day: values.data, start: values.inicio, end: values.termino }) &&
+        !confirm("Há conflito de horário com outra atividade ou follow-up. Deseja continuar?")) return;
+      try {
+        form.querySelector("button").disabled = true;
+        await saveOccurrence(series, original, values);
+        if (request !== generation || current() !== tenantId) return;
+        closeM();
+        await refreshSaved();
+      } catch (error) {
+        alert(`Não foi possível salvar a ocorrência: ${saveError(error)}`);
         form.querySelector("button").disabled = false;
       }
     };
@@ -863,7 +1014,7 @@
         <p><b>Categoria:</b> ${value(item, "categoria")} · <b>Prioridade:</b> ${value(item, "prioridade")} · <b>Execução:</b> ${esc(showDate(item.execucao_em))} ${value(item, "inicio")} – ${value(item, "termino")}</p>
         <p><b>Descrição:</b> ${value(item, "descricao")}</p><p><b>Próxima ação:</b> ${value(item, "proxima_acao")}</p><p><b>Observações:</b> ${value(item, "observacoes")}</p>
         ${can("demandas") ? "" : '<p class="note">Demanda disponível somente para consulta.</p>'}
-        <div class="row">${can("demandas") ? `<button type="button" onclick="LMCAssessoria.editDemand(${id})">Editar demanda</button>` : ""}${can("followups") ? `<button type="button" onclick="LMCAssessoria.editFollowup(${id})">+ Follow-up</button>` : ""}</div>
+        <div class="row">${can("demandas") ? `<button type="button" onclick="LMCAssessoria.editDemand(${id})">Editar demanda</button>${can("agenda") ? `<button type="button" onclick="LMCAssessoria.editSeries(${id})">${state.series.some((s) => s.demanda_id === id) ? "Editar série recorrente" : "Criar série recorrente"}</button>` : ""}` : ""}${can("followups") ? `<button type="button" onclick="LMCAssessoria.editFollowup(${id})">+ Follow-up</button>` : ""}</div>
         ${can("tempos") ? `<h3>Tempo dedicado</h3><p>Total registrado com data: ${duration(times.reduce((sum, entry) => sum + entry.minutos, 0))}</p>
         ${item.minutos > 0 ? `<p class="note">Tempo anterior sem data: ${duration(item.minutos)}. Não incluído nas horas mensais.</p>` : ""}
         ${times.map((entry) => `<div class="panel"><b>${esc(showDate(entry.data))} · ${duration(entry.minutos)}</b><p>${value(entry, "descricao")}</p>
@@ -1032,6 +1183,7 @@
     reset,
     tenantChanged,
     generalCalendar,
+    expandGeneral,
     legacyAllowed,
     configure,
     editDemand,
@@ -1043,6 +1195,49 @@
     editContact,
     editRoutine,
     editManualSection,
+    editSeries,
+    editOccurrence,
+    openOccurrence(index) {
+      const entry = calendarEntries[index];
+      if (!entry || entry.kind !== "Recorrência") return alert("Ocorrência não encontrada. Atualize a agenda.");
+      const series = state.series.find((item) => item.id === entry.seriesId);
+      if (!series) return alert("Série não encontrada. Atualize a agenda.");
+      show(`<h3>${esc(entry.label)}</h3><p>${esc(showDate(entry.day))} · ${esc(entry.start || "Sem horário")}${entry.end ? ` – ${esc(entry.end)}` : ""}</p>
+        <button type="button" onclick="LMCAssessoria.openDemand(${entry.demandId})">Abrir demanda</button>
+        ${can("demandas") && can("agenda") ? `<button type="button" onclick="LMCAssessoria.editOccurrence('${series.id}','${entry.original}')">Editar esta ocorrência</button>
+        <button type="button" onclick="LMCAssessoria.editSeries(${entry.demandId})">Editar série</button>` : ""}`);
+    },
+    async deleteSeries(id) {
+      if (!requireModule("agenda") || !requireModule("demandas")) return;
+      const series = state.series.find((item) => item.id === id);
+      if (!series) return alert("Série não encontrada. Atualize a tela.");
+      if (!confirm("Excluir a série e suas alterações individuais? A demanda e sua data original serão mantidas.")) return;
+      const tenantId = state.tenantId;
+      const request = generation;
+      try {
+        await execute(db().from("assessoria_series").delete().eq("tenant_id", tenantId)
+          .eq("id", series.id).eq("versao", series.versao).select("id").single());
+        if (request !== generation || current() !== tenantId) return;
+        closeM();
+        if (await refreshSaved()) await openDemand(series.demanda_id);
+      } catch (error) { alert(`Não foi possível excluir a série: ${saveError(error)}`); }
+    },
+    async restoreOccurrence(id) {
+      if (!requireModule("agenda") || !requireModule("demandas")) return;
+      const item = state.occurrences.find((occurrence) => occurrence.id === id);
+      const series = item && state.series.find((entry) => entry.id === item.serie_id);
+      if (!item || !series) return alert("Alteração individual não encontrada. Atualize a tela.");
+      if (!confirm("Restaurar o padrão da série para esta ocorrência?")) return;
+      const tenantId = state.tenantId;
+      const request = generation;
+      try {
+        await execute(db().from("assessoria_ocorrencias").delete().eq("tenant_id", tenantId)
+          .eq("id", item.id).eq("versao", item.versao).select("id").single());
+        if (request !== generation || current() !== tenantId) return;
+        closeM();
+        if (await refreshSaved()) editSeries(series.demanda_id);
+      } catch (error) { alert(`Não foi possível restaurar a ocorrência: ${saveError(error)}`); }
+    },
     refreshDocuments,
     async uploadDocument(event) {
       event.preventDefault();
@@ -1230,7 +1425,7 @@
     },
     calendarDrag(event, index) {
       const entry = calendarEntries[index];
-      if (!entry?.start || !can("agenda") || !can(entry.kind === "Demanda" ? "demandas" : "followups")) return;
+      if (!entry?.start || !can("agenda") || !can(entry.kind === "Follow-up" ? "followups" : "demandas")) return;
       draggedEntry = { entry, generation };
       event.dataTransfer.setData("text/plain", String(index));
       event.dataTransfer.effectAllowed = "move";
@@ -1245,19 +1440,20 @@
       draggedEntry = null;
       if (dragGeneration !== generation || entry !== calendarEntries[Number(text)] ||
         !entry?.start || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
-      if (!requireModule("agenda") || !requireModule(entry.kind === "Demanda" ? "demandas" : "followups")) return;
+      if (!requireModule("agenda") || !requireModule(entry.kind === "Follow-up" ? "followups" : "demandas")) return;
       const offset = event.clientY - event.currentTarget.getBoundingClientRect().top;
       const startMinutes = startHour * 60 + Math.round(offset / 18) * 15;
       if (startMinutes < 0 || startMinutes >= 1440) return alert("Selecione um horário válido.");
       const start = time(startMinutes);
       let update;
       let table;
-      if (entry.kind === "Demanda") {
+      if (entry.kind !== "Follow-up") {
         const duration = mins(entry.end) - mins(entry.start);
         const finish = startMinutes + duration;
         if (finish >= 1440) return alert("A atividade precisa terminar no mesmo dia.");
-        table = "assessoria_demandas";
-        update = { execucao_em: day, inicio: start, termino: time(finish) };
+        table = entry.kind === "Demanda" ? "assessoria_demandas" : "assessoria_ocorrencias";
+        update = entry.kind === "Demanda" ? { execucao_em: day, inicio: start, termino: time(finish) }
+          : { data: day, inicio: start, termino: time(finish), cancelada: false };
       } else {
         table = "assessoria_followups";
         update = { proximo_em: day, horario: start };
@@ -1265,8 +1461,14 @@
       if (calendarConflict({ ...entry, day, start, end: update.termino }) &&
         !confirm("Há conflito de horário com outra atividade ou follow-up. Deseja continuar?")) return;
       try {
-        await execute(db().from(table).update(update).eq("tenant_id", state.tenantId)
-          .eq("id", entry.id).eq("versao", entry.version).select("id").single());
+        if (entry.kind === "Recorrência") {
+          const series = state.series.find((item) => item.id === entry.seriesId && item.versao === entry.version);
+          if (!series) return alert("A série foi alterada. Atualize a agenda.");
+          await saveOccurrence(series, entry.original, update);
+        } else {
+          await execute(db().from(table).update(update).eq("tenant_id", state.tenantId)
+            .eq("id", entry.id).eq("versao", entry.version).select("id").single());
+        }
         await refreshSaved();
       } catch (error) {
         alert(`Não foi possível reagendar: ${saveError(error)}`);

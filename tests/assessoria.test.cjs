@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], routines = [], manualSections = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null, confirmResult = true } = {}) {
+function setup({ superadmin = false, access = false, config = null, demands = [], followups = [], times = [], trips = [], contacts = [], routines = [], manualSections = [], series = [], occurrences = [], error = null, accessError = null, clock = null, files = [], storageError = null, historyError = null, confirmResult = true } = {}) {
   const elements = new Map();
   const alerts = [];
   const confirmations = [];
@@ -35,6 +35,8 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     assessoria_contatos: contacts,
     assessoria_rotinas: routines,
     assessoria_manual: manualSections,
+    assessoria_series: series,
+    assessoria_ocorrencias: occurrences,
   };
   const updates = [];
   class Query {
@@ -49,7 +51,7 @@ function setup({ superadmin = false, access = false, config = null, demands = []
     update(row) { this.patch = row; return this; }
     insert(row) {
       this.inserting = true;
-      if (["assessoria_tempos", "assessoria_viagens", "assessoria_contatos", "assessoria_rotinas", "assessoria_manual"].includes(this.name)) {
+      if (["assessoria_tempos", "assessoria_viagens", "assessoria_contatos", "assessoria_rotinas", "assessoria_manual", "assessoria_series", "assessoria_ocorrencias"].includes(this.name)) {
         Object.assign(row, { id: "00000000-0000-4000-8000-000000000401", versao: 0 });
       }
       if (this.name !== "assessoria_historico" || !historyError) records[this.name].push(row);
@@ -973,4 +975,160 @@ test("documentos informam falha de listagem e respeitam módulo desativado", asy
   await app.window.LMCAssessoria.tenantChanged();
   app.window.LMCAssessoria.section("Documentos");
   assert.match(app.alerts.at(-1), /desativado/);
+});
+
+test("série mensal sem fim aparece uma vez e ignora meses sem o dia", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Reunião mensal", status: "Programada",
+      execucao_em: "2026-01-31", inicio: "09:00", termino: "10:00" }],
+    series: [{ id: "s1", tenant_id: "tenant", demanda_id: 1, frequencia: "Mensal",
+      inicio_em: "2026-01-31", fim_em: null, inicio: "09:00", termino: "10:00", versao: 0 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-02-28");
+  assert.doesNotMatch(app.elements.get("view").innerHTML, /<strong>Reunião mensal<\/strong>/);
+  app.window.LMCAssessoria.calendarSelect("2028-03-31");
+  assert.equal((app.elements.get("view").innerHTML.match(/<strong>Reunião mensal<\/strong>/g) || []).length, 1);
+  app.window.LMCAssessoria.openOccurrence(0);
+  assert.match(app.getModal(), /Editar esta ocorrência/);
+  assert.match(app.getModal(), /Editar série/);
+});
+
+test("ocorrência movida aparece na data nova; cancelada deixa de aparecer", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Reunião", status: "Programada", execucao_em: "2026-06-01" }],
+    series: [{ id: "s1", tenant_id: "tenant", demanda_id: 1, frequencia: "Semanal",
+      inicio_em: "2026-06-01", fim_em: null, inicio: "09:00", termino: "10:00", versao: 0 }],
+    occurrences: [
+      { id: "o1", tenant_id: "tenant", serie_id: "s1", original_em: "2026-06-08", data: "2026-06-10",
+        inicio: "11:00", termino: "12:00", cancelada: false, versao: 0 },
+      { id: "o2", tenant_id: "tenant", serie_id: "s1", original_em: "2026-06-15", data: "2026-06-15",
+        inicio: "09:00", termino: "10:00", cancelada: true, versao: 0 },
+    ],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  for (const day of ["2026-06-08", "2026-06-15"]) {
+    app.window.LMCAssessoria.calendarSelect(day);
+    assert.doesNotMatch(app.elements.get("view").innerHTML, /<strong>Reunião<\/strong>/);
+  }
+  app.window.LMCAssessoria.calendarSelect("2026-06-10");
+  assert.match(app.elements.get("view").innerHTML, /11:00 · Recorrência<strong>Reunião/);
+  app.window.LMCAssessoria.editOccurrence("s1", "2026-06-08");
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { data: "2026-06-11", inicio: "13:00", termino: "14:00", situacao: "Ativa" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_ocorrencias[0].data, "2026-06-11");
+  assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 0));
+  await app.window.LMCAssessoria.restoreOccurrence("o2");
+  assert.equal(app.records.assessoria_ocorrencias.length, 1);
+  app.window.LMCAssessoria.calendarSelect("2026-06-15");
+  assert.match(app.elements.get("view").innerHTML, /<strong>Reunião<\/strong>/);
+});
+
+test("série pode ser criada e alterada sem data final", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Rotina", status: "Programada", execucao_em: "2026-06-01" }],
+  });
+  await tick();
+  app.window.LMCAssessoria.editSeries(1);
+  const form = app.elements.get("form");
+  form.querySelector = () => ({ disabled: false });
+  form.testValues = { frequencia: "Semanal", inicio_em: "2026-06-01", fim_em: "", inicio: "", termino: "" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_series[0].fim_em, null);
+  app.window.LMCAssessoria.editSeries(1);
+  form.testValues = { ...form.testValues, frequencia: "Diária" };
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(app.records.assessoria_series[0].frequencia, "Diária");
+  assert.ok(app.updates[0].filters.some(([key, value]) => key === "versao" && value === 0));
+});
+
+test("arrastar recorrência altera apenas ocorrência selecionada", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Reunião", status: "Programada", execucao_em: "2026-06-01" }],
+    series: [{ id: "s1", tenant_id: "tenant", demanda_id: 1, frequencia: "Semanal", inicio_em: "2026-06-01",
+      inicio: "09:00", termino: "10:30", versao: 0 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-08");
+  const transfer = { value: "", setData(_kind, value) { this.value = value; }, getData() { return this.value; } };
+  app.window.LMCAssessoria.calendarDrag({ dataTransfer: transfer }, 0);
+  await app.window.LMCAssessoria.calendarDrop({
+    preventDefault() {}, dataTransfer: transfer, clientY: 72,
+    currentTarget: { getBoundingClientRect: () => ({ top: 0 }) },
+  }, "2026-06-09", 8);
+  assert.equal(app.records.assessoria_ocorrencias.length, 1);
+  assert.equal(app.records.assessoria_ocorrencias[0].original_em, "2026-06-08");
+  assert.equal(app.records.assessoria_ocorrencias[0].data, "2026-06-09");
+  assert.equal(app.records.assessoria_ocorrencias[0].termino, "10:30");
+  assert.equal(app.records.assessoria_series[0].inicio, "09:00");
+});
+
+test("agenda geral expande apenas séries do contratante solicitado", async () => {
+  const app = setup({
+    superadmin: true, access: true, config: { tenant_id: "tenant", modalidade: "assessoria", cor: "#123456" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Reunião", status: "Programada", execucao_em: "2026-06-01" }],
+    series: [{ id: "s1", tenant_id: "tenant", demanda_id: 1, frequencia: "Semanal", inicio_em: "2026-06-01",
+      inicio: "09:00", termino: "10:00", versao: 0 }],
+  });
+  await tick();
+  const data = await app.window.LMCAssessoria.generalCalendar();
+  assert.equal(data.events.length, 0);
+  const entries = app.window.LMCAssessoria.expandGeneral(data, "tenant", ["2026-06-08", "2026-06-09"]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].date, "2026-06-08");
+  assert.equal(entries[0].demandId, 1);
+  assert.equal(app.window.LMCAssessoria.expandGeneral(data, "outra", ["2026-06-08"]).length, 0);
+});
+
+test("série respeita data final e conflito com follow-up", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria" },
+    demands: [{ id: 1, tenant_id: "tenant", titulo: "Atividade", status: "Programada", execucao_em: "2026-06-01" }],
+    series: [{ id: "s1", tenant_id: "tenant", demanda_id: 1, frequencia: "Semanal", inicio_em: "2026-06-01",
+      fim_em: "2026-06-08", inicio: "09:00", termino: "10:00", versao: 0 }],
+    followups: [{ id: "f1", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-08",
+      horario: "09:30", assunto: "Retorno", status: "Pendente", versao: 0 }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-08");
+  assert.match(app.elements.get("view").innerHTML, /Recorrência · Conflito<strong>Atividade/);
+  assert.match(app.elements.get("view").innerHTML, /Follow-up · Conflito<strong>Retorno/);
+  app.window.LMCAssessoria.calendarSelect("2026-06-15");
+  assert.doesNotMatch(app.elements.get("view").innerHTML, /<strong>Atividade<\/strong>/);
+});
+
+test("reuniões, demandas e follow-ups têm identificação visual diferente", async () => {
+  const app = setup({
+    access: true, config: { modalidade: "assessoria", cor: "#123456" },
+    demands: [
+      { id: 1, tenant_id: "tenant", titulo: "Reunião", categoria: "Reunião corporativa", status: "Programada",
+        execucao_em: "2026-06-08", inicio: "09:00", termino: "10:00" },
+      { id: 2, tenant_id: "tenant", titulo: "Tarefa", categoria: "Administrativo", status: "Programada",
+        execucao_em: "2026-06-08", inicio: "11:00", termino: "12:00" },
+    ],
+    followups: [{ id: "f1", tenant_id: "tenant", demanda_id: 1, proximo_em: "2026-06-08",
+      horario: "13:00", assunto: "Retorno", status: "Pendente" }],
+  });
+  await tick();
+  app.window.LMCAssessoria.open();
+  app.window.LMCAssessoria.section("Agenda operacional");
+  app.window.LMCAssessoria.calendarSelect("2026-06-08");
+  const html = app.elements.get("view").innerHTML;
+  assert.match(html, /--event-color:#a66e78;[\s\S]*?09:00 · Reunião<strong>Reunião/);
+  assert.match(html, /--event-color:#123456;[\s\S]*?11:00 · Demanda<strong>Tarefa/);
+  assert.match(html, /--event-color:#598997;[\s\S]*?13:00 · Follow-up<strong>Retorno/);
 });

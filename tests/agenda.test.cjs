@@ -256,3 +256,21 @@ test("agenda geral inclui demandas e follow-ups da assessoria sem duplicar regis
   vm.runInContext("window.LMCSuperAgenda.open(0)", app.context);
   assert.equal(opened, 7);
 });
+
+test("agenda geral expande séries ao mudar de período", async () => {
+  const app = loadApp({
+    superAgenda: true,
+    auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => [{ id: "a", name: "Empresa A", events: null }] },
+    executive: {
+      generalCalendar: async () => ({ colors: { a: "#123456" }, events: [] }),
+      expandGeneral: (_data, tenant, days) => days.includes("2026-06-09")
+        ? [{ tenantId: tenant, source: "assessoria", demandId: 7, date: "2026-06-09", start: "09:00", end: "10:00", client: "Ocorrência", kind: "Recorrência" }]
+        : [],
+    },
+  });
+  vm.runInContext("pick('2026-06-02'); go('Agenda'); window.LMCSuperAgenda.view('Dia')", app.context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.doesNotMatch(app.elements.get("view").innerHTML, /<strong>Ocorrência<\/strong>/);
+  vm.runInContext("window.LMCSuperAgenda.day('2026-06-09')", app.context);
+  assert.match(app.elements.get("view").innerHTML, /<strong>Ocorrência<\/strong>/);
+});

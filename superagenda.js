@@ -12,6 +12,7 @@
   let view = "Semana";
   let entries = [];
   let managementOpen = false;
+  let executiveData = null;
 
   function reset() {
     generation++;
@@ -23,6 +24,7 @@
     filter = "";
     entries = [];
     managementOpen = false;
+    executiveData = null;
   }
 
   async function load() {
@@ -42,6 +44,7 @@
       ]);
       if (request !== generation || current !== window.LMCAuth.currentTenantId()) return;
       const executive = executiveResult.data || { events: [], colors: {} };
+      executiveData = executive;
       if (executiveResult.error) executiveError = executiveResult.error.message || String(executiveResult.error);
       companies = result.map((company) => ({
         ...company,
@@ -91,7 +94,9 @@
     entries = [];
     companies.forEach((company, colorIndex) => {
       const events = company.id === tenant ? D.events : company.events;
-      const combined = [...(Array.isArray(events) ? events : []), ...(company.executiveEvents || [])];
+      const recurring = window.LMCAssessoria?.expandGeneral && executiveData
+        ? window.LMCAssessoria.expandGeneral(executiveData, company.id, visibleDays()) : [];
+      const combined = [...(Array.isArray(events) ? events : []), ...(company.executiveEvents || []), ...recurring];
       combined.forEach((event, index) => {
         if (event && event.status !== "Cancelado" && (!filter || company.id === filter)) {
           const color = /^#[0-9a-f]{6}$/i.test(company.color || "") ? company.color : colors[colorIndex % colors.length];
