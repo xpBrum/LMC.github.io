@@ -32,6 +32,9 @@ test("credenciais iCloud são isoladas e removidas com a empresa", { skip: !PGli
     const migration = fs.readFileSync(path.join(__dirname, "..", "supabase", "migrations",
       "20270101000000_icloud_credentials.sql"), "utf8");
     await db.exec(migration);
+    for (const migrationName of ["20270102010000_icloud_event_links.sql", "20270102020000_icloud_sync_lock.sql"]) {
+      await db.exec(fs.readFileSync(path.join(__dirname, "..", "supabase", "migrations", migrationName), "utf8"));
+    }
     const a = "00000000-0000-0000-0000-000000000001";
     const b = "00000000-0000-0000-0000-000000000002";
     const url = "https://p12-caldav.icloud.com/calendar/";
@@ -45,6 +48,11 @@ test("credenciais iCloud são isoladas e removidas com a empresa", { skip: !PGli
     await save(a, "updated");
     assert.deepEqual(await get(a), [{ apple_account: "apple@example.test", password: "updated", calendar_url: url }]);
     assert.equal((await get(b))[0].password, "other");
+    const lock = (await db.query("select public.lmc_icloud_acquire_sync($1,$2) as token", [a, url])).rows[0].token;
+    await assert.rejects(save(a, "changed while locked"), /in progress/i);
+    await assert.rejects(db.query("select public.lmc_icloud_disconnect($1)", [a]), /in progress/i);
+    assert.equal((await get(a))[0].password, "updated");
+    await db.query("select public.lmc_icloud_release_sync($1,$2)", [a, lock]);
     await assert.rejects(save(a, "changed", "https://attacker.example/calendar"));
     assert.equal((await get(a))[0].password, "updated");
     for (const role of ["anon", "authenticated"]) {
