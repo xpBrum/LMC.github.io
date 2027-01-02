@@ -534,7 +534,7 @@
     const tabs = [
       ["clientes", "Clientes"],
       ...(superadmin ? [["empresa", "Empresa atual"], ["nova-empresa", "Nova empresa"],
-        ["novo-admin", "Novo administrador"]] : []),
+        ["novo-admin", "Novo administrador"], ["icloud", "iCloud"]] : []),
       ["acessos", "Acesso e senha"],
       ["links", "Links e dados"],
     ];
@@ -568,6 +568,22 @@
           <button class="primary" type="submit">Criar acesso</button>
           <p class="muted">Uma senha temporária será exibida uma única vez. Entregue-a por um canal seguro.</p>
         </form>`)}
+        ${panel("icloud", `<h3>Agenda iCloud</h3>
+        <p>A conexão pertence à empresa atual. A sincronização de eventos ainda não está disponível.</p>
+        <p>Use uma <a href="https://support.apple.com/pt-br/102654" target="_blank" rel="noopener">senha específica de app da Apple</a>, não a senha principal da conta.</p>
+        <p id="lmc-icloud-connection">Consultando conexão…</p>
+        <form id="lmc-icloud-form">
+          <label for="lmc-icloud-account">Conta Apple</label>
+          <input id="lmc-icloud-account" name="account" autocomplete="off" maxlength="320" required>
+          <label for="lmc-icloud-password">Senha específica de app</label>
+          <input id="lmc-icloud-password" name="password" type="password" autocomplete="off" maxlength="512" required>
+          <button id="lmc-icloud-discover" type="button">Buscar agendas</button>
+          <label for="lmc-icloud-calendar">Agenda</label>
+          <select id="lmc-icloud-calendar" name="calendar" disabled required></select>
+          <button id="lmc-icloud-connect" class="primary" type="submit" disabled>Salvar conexão</button>
+        </form>
+        <button id="lmc-icloud-disconnect" type="button" disabled>Desconectar</button>
+        <p id="lmc-icloud-message" role="status"></p>`)}
         <p id="lmc-settings-message" role="status">${escapeHtml(settingsMessage)}</p>` : ""}
       ${panel("acessos", `<h3>Acesso e senha</h3>
         <button id="lmc-change-password" type="button">Alterar senha</button>
@@ -591,6 +607,7 @@
     section.querySelector("#lmc-add-customer").addEventListener("click", app.addCustomer);
     section.querySelector("#lmc-change-password").addEventListener("click", () => passwordForm());
     if (profile.role !== "superadmin") return;
+    window.LMCICloudSettings?.mount(section, { client, tenantId, currentTenantId: () => tenantId });
     section.querySelector("#lmc-company-logo").addEventListener("click", app.openCompanyInfo);
     for (const id of ["lmc-create-company", "lmc-create-admin"]) {
       section.querySelector(`#${id}`).addEventListener("submit", async (event) => {

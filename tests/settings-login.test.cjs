@@ -112,7 +112,7 @@ test("abas de configurações mostram uma seção e mantêm a seleção ao rende
   app.api.renderSettings();
   const section = app.getSection();
   assert.deepEqual(section.tabs.map((tab) => tab.dataset.settingsTab),
-    ["clientes", "empresa", "nova-empresa", "novo-admin", "acessos", "links"]);
+    ["clientes", "empresa", "nova-empresa", "novo-admin", "icloud", "acessos", "links"]);
   const selected = section.tabs.find((tab) => tab.dataset.settingsTab === "novo-admin");
   selected.listeners.click();
   assert.equal(selected.attributes["aria-pressed"], "true");

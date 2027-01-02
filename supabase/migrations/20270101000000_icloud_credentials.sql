@@ -112,9 +112,23 @@ begin
 end;
 $$;
 
+create function public.lmc_icloud_connection_status(p_tenant uuid)
+returns table (apple_account text, calendar_url text)
+language sql
+security definer
+set search_path = pg_catalog
+as $$
+  select c.apple_account, c.calendar_url
+  from lmc_icloud_private.connections c
+  join public.tenants t on t.id = c.tenant_id and t.active
+  where c.tenant_id = p_tenant;
+$$;
+
 revoke all on function public.lmc_icloud_save_connection(uuid, text, text, text) from public, anon, authenticated;
 revoke all on function public.lmc_icloud_get_connection(uuid) from public, anon, authenticated;
 revoke all on function public.lmc_icloud_disconnect(uuid) from public, anon, authenticated;
+revoke all on function public.lmc_icloud_connection_status(uuid) from public, anon, authenticated;
 grant execute on function public.lmc_icloud_save_connection(uuid, text, text, text) to service_role;
 grant execute on function public.lmc_icloud_get_connection(uuid) to service_role;
 grant execute on function public.lmc_icloud_disconnect(uuid) to service_role;
+grant execute on function public.lmc_icloud_connection_status(uuid) to service_role;

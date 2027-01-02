@@ -50,6 +50,7 @@ test("credenciais iCloud são isoladas e removidas com a empresa", { skip: !PGli
     for (const role of ["anon", "authenticated"]) {
       await db.exec(`set role ${role}`);
       await assert.rejects(db.query("select * from public.lmc_icloud_get_connection($1)", [a]), /permission denied/i);
+      await assert.rejects(db.query("select * from public.lmc_icloud_connection_status($1)", [a]), /permission denied/i);
       await assert.rejects(save(a, "stolen"), /permission denied/i);
       await assert.rejects(db.query("select public.lmc_icloud_disconnect($1)", [a]), /permission denied/i);
       await assert.rejects(db.query("select * from lmc_icloud_private.connections"), /permission denied/i);
