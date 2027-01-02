@@ -67,6 +67,32 @@ test("calendário navega por mês e modal tem botão de fechar", () => {
   assert.equal(elements.get("dlg").open, false);
 });
 
+test("agendamentos mantêm identificador ao serem editados", () => {
+  const { context, elements } = loadApp();
+  vm.runInContext("$('form')", context);
+  const form = elements.get("form");
+  form.service = {};
+  form.start = {};
+  form.duration = {};
+  form.end = {};
+  form.values = {
+    kind: "Bloqueio", date: "2027-01-05", start: "09:00", end: "10:00",
+    duration: "60", status: "Pendente", notes: "Compromisso",
+  };
+  vm.runInContext("eventEdit(-1, '2027-01-05')", context);
+  form.onsubmit({ preventDefault() {} });
+  const id = vm.runInContext("D.events[0].id", context);
+  assert.ok(id);
+  form.values.notes = "Alterado";
+  vm.runInContext("eventEdit(0)", context);
+  form.onsubmit({ preventDefault() {} });
+  assert.equal(vm.runInContext("D.events[0].id", context), id);
+  assert.equal(vm.runInContext("D.events[0].notes", context), "Alterado");
+  vm.runInContext("D.events[0] = {date:'2027-01-05', start:'09:00', end:'10:00'}; eventEdit(0)", context);
+  form.onsubmit({ preventDefault() {} });
+  assert.ok(vm.runInContext("D.events[0].id", context));
+});
+
 test("cadastro de cliente salva os novos campos e permite editar registros antigos", async () => {
   const { context, elements } = loadApp();
   vm.runInContext("D.clients.push({name:'Cliente existente',phone:'123'}); edit('clients', 0)", context);
