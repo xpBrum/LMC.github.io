@@ -19,14 +19,32 @@ export async function executeLinkedCalendarSync({ withExclusiveLock, loadSnapsho
     const localItems = new Map(snapshot.localItems.map((item) => [item.id, item]));
     const remoteItems = new Map(snapshot.remoteItems.map((item) => [item.id, item]));
     const links = new Map(snapshot.links.map((link) => [link.localId, link]));
-    const result = { exported: 0, imported: 0, converged: 0, conflicts: 0,
-      unlinkedLocal: plan.unlinkedLocal, unlinkedRemote: plan.unlinkedRemote };
-
+    const scopeVersions = new Map();
     for (const decision of plan.linked) {
       const link = links.get(decision.localId);
       if (!validVersion(link.version) || typeof link.hasConflict !== "boolean") {
         throw new Error("Versão ou estado do vínculo de agenda inválido.");
       }
+      if (link.hasConflict || !["export", "import", "converged"].includes(decision.action)) continue;
+      const local = localItems.get(decision.localId);
+      const remote = remoteItems.get(decision.remoteId);
+      if (!local || !remote || !validVersion(local.version) || !validEtag(remote.etag)) {
+        throw new Error("Compromisso sem versão necessária para sincronização.");
+      }
+      if (decision.action !== "import") continue;
+      if (typeof local.versionScope !== "string" || !local.versionScope) {
+        throw new Error("Compromisso sem versão necessária para sincronização.");
+      }
+      if (scopeVersions.has(local.versionScope) && scopeVersions.get(local.versionScope) !== local.version) {
+        throw new Error("Versões inconsistentes na consulta da agenda.");
+      }
+      scopeVersions.set(local.versionScope, local.version);
+    }
+    const result = { exported: 0, imported: 0, converged: 0, conflicts: 0,
+      unlinkedLocal: plan.unlinkedLocal, unlinkedRemote: plan.unlinkedRemote };
+
+    for (const decision of plan.linked) {
+      const link = links.get(decision.localId);
       const local = localItems.get(decision.localId);
       const remote = remoteItems.get(decision.remoteId);
       if (link.hasConflict) {
@@ -39,10 +57,6 @@ export async function executeLinkedCalendarSync({ withExclusiveLock, loadSnapsho
         continue;
       }
       if (decision.action === "none" || decision.action === "both-absent") continue;
-      if (!local || !remote || !validVersion(local.version) || !validEtag(remote.etag)) {
-        throw new Error("Compromisso sem versão necessária para sincronização.");
-      }
-
       let localFingerprint = local.fingerprint;
       let remoteFingerprint = remote.fingerprint;
       let etag = remote.etag;
@@ -55,10 +69,13 @@ export async function executeLinkedCalendarSync({ withExclusiveLock, loadSnapsho
         etag = written.etag;
         result.exported++;
       } else if (decision.action === "import") {
-        const written = await writeLocal({ link, local, remote, expectedVersion: local.version });
-        if (!written || written.fingerprint !== remote.fingerprint || !validVersion(written.version)) {
+        const expectedVersion = scopeVersions.get(local.versionScope);
+        const written = await writeLocal({ link, local: { ...local, version: expectedVersion }, remote, expectedVersion });
+        if (!written || written.fingerprint !== remote.fingerprint || !validVersion(written.version) ||
+            written.version !== expectedVersion + 1) {
           throw new Error("Não foi possível confirmar a versão gravada na plataforma.");
         }
+        scopeVersions.set(local.versionScope, written.version);
         localFingerprint = written.fingerprint;
         result.imported++;
       } else if (decision.action === "converged") {

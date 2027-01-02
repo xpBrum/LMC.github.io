@@ -7,7 +7,7 @@ function setup(localFingerprint = "old", remoteFingerprint = "old") {
   const snapshot = {
     localComplete: true, remoteComplete: true,
     links: [{ localId: "l", remoteId: "r", localFingerprint: "old", remoteFingerprint: "old", version: 3, hasConflict: false }],
-    localItems: [{ id: "l", fingerprint: localFingerprint, version: 8, supported: true }],
+    localItems: [{ id: "l", fingerprint: localFingerprint, version: 8, versionScope: "tenant-data", supported: true }],
     remoteItems: [{ id: "r", fingerprint: remoteFingerprint, etag: '"e1"', supported: true }],
   };
   const adapters = {
@@ -75,4 +75,31 @@ test("conflito persistido impede sincronização até resolução explícita", a
   assert.deepEqual(app.calls, ["lock", "unlock"]);
   delete app.snapshot.links[0].hasConflict;
   await assert.rejects(app.run(), /estado do vínculo/);
+});
+
+test("importa eventos com versão compartilhada sem perder alterações anteriores", async () => {
+  const app = setup("old", "new");
+  app.snapshot.links.push({ localId: "l2", remoteId: "r2", localFingerprint: "old",
+    remoteFingerprint: "old", version: 5, hasConflict: false });
+  app.snapshot.localItems.push({ id: "l2", fingerprint: "old", version: 8, versionScope: "tenant-data", supported: true });
+  app.snapshot.remoteItems.push({ id: "r2", fingerprint: "newer", etag: '"e3"', supported: true });
+  app.adapters.writeLocal = async ({ remote, expectedVersion }) => {
+    app.calls.push({ local: expectedVersion });
+    return { fingerprint: remote.fingerprint, version: expectedVersion + 1 };
+  };
+  assert.equal((await app.run()).imported, 2);
+  assert.deepEqual(app.calls.filter((call) => typeof call === "object" && "local" in call && !("link" in call)),
+    [{ local: 8 }, { local: 9 }]);
+  const inconsistent = setup("old", "new");
+  inconsistent.snapshot.links.push({ ...app.snapshot.links[1] });
+  inconsistent.snapshot.localItems.push({ ...app.snapshot.localItems[1], version: 9 });
+  inconsistent.snapshot.remoteItems.push({ ...app.snapshot.remoteItems[1] });
+  await assert.rejects(inconsistent.run(), /versões inconsistentes/i);
+  assert.deepEqual(inconsistent.calls, ["lock", "unlock"]);
+  const missing = setup("local", "old");
+  missing.snapshot.links.push({ ...app.snapshot.links[1] });
+  missing.snapshot.localItems.push({ ...app.snapshot.localItems[1], versionScope: undefined });
+  missing.snapshot.remoteItems.push({ ...app.snapshot.remoteItems[1] });
+  await assert.rejects(missing.run(), /sem versão/i);
+  assert.deepEqual(missing.calls, ["lock", "unlock"]);
 });

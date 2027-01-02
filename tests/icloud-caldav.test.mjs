@@ -50,7 +50,11 @@ test("adapter discovers, reads and updates with the provider version", async () 
     constructor(options) { calls.push(options); }
     async login() { calls.push("login"); }
     async fetchCalendars() { return [calendar]; }
-    async fetchCalendarObjects(input) { calls.push(input); return [item]; }
+    async davRequest(input) {
+      calls.push(input);
+      return [{ ok: true, status: 200, href: item.url, raw: { multistatus: { response: {} } },
+        props: { getetag: item.etag, calendarData: item.data } }];
+    }
     async createCalendarObject(input) { calls.push(input); return { ok: true }; }
     async updateCalendarObject(input) { calls.push(input); return { ok: true }; }
   }
