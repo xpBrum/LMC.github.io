@@ -103,3 +103,9 @@ O aplicativo precisa de internet para autenticação e para acessar e salvar dad
 No iPhone ou iPad, o push requer iOS/iPadOS 16.4 ou posterior e o aplicativo adicionado à tela inicial pelo Safari. Em outros dispositivos, use um navegador compatível com Web Push e habilite as notificações no navegador e no sistema operacional.
 
 O envio depende das migrações `supabase/migrations/20261221210000_push.sql` e `supabase/migrations/20261221210100_push_schedule.sql`, da função `push-dispatch`, das chaves VAPID e do segredo de agendamento configurados no Supabase. Nunca coloque a chave privada ou o segredo no repositório. O agendador executa a cada minuto e pode gerar consumo no plano contratado.
+
+## Integração iCloud em desenvolvimento
+
+A sincronização privada ainda não está disponível. O código da branch de desenvolvimento inclui um adaptador CalDAV, regras preliminares de conflitos e uma migração para credenciais no Supabase Vault; não aplique essa migração isoladamente em produção nem apresente a integração como concluída. Ainda faltam a conexão autorizada, a sincronização bidirecional, a interface e a validação com uma conta real.
+
+A migração mantém as credenciais acessíveis apenas a funções de servidor autorizadas e remove o segredo ao desconectar ou excluir a empresa. Antes de implantá-la, confirme a disponibilidade do Vault, revise a autorização da função que a utilizará e confira o histórico e o dry-run das migrações. Para testar o armazenamento sem acesso ao projeto Supabase, instale `@electric-sql/pglite` fora do repositório, inclua seu diretório `node_modules` em `NODE_PATH` e execute `node --test tests\icloud-credentials.test.cjs`; o teste simula o Vault e não verifica sua criptografia.
