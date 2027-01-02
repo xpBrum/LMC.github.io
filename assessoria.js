@@ -63,7 +63,7 @@
     const buttons = document.getElementById("nav")?.querySelectorAll("button") || [];
     for (const button of buttons) {
       const module = legacyModules.find(([, label]) => button.textContent.trim() === label);
-      if (module) button.hidden = !(module[0] === "atAgenda" && superadmin()) && !legacyAllowed(module[0]);
+      if (module) button.hidden = !legacyAllowed(module[0]) && !(module[0] === "atAgenda" && can("agenda"));
     }
   }
 
@@ -1184,6 +1184,14 @@
     tenantChanged,
     generalCalendar,
     expandGeneral,
+    companyCalendar(days) {
+      if (!can("agenda") || state.loading) return [];
+      return calendarActivities(days).map((entry) => ({
+        tenantId: current(), date: entry.day, start: entry.start || "", end: entry.end || "",
+        client: entry.label, kind: entry.kind, status: entry.rawStatus,
+        source: "assessoria", demandId: entry.demandId,
+      }));
+    },
     legacyAllowed,
     configure,
     editDemand,
@@ -1601,7 +1609,7 @@
     updateLegacyNavigation();
     if (page === "Assessoria") renderAssessoria();
     else if (legacyModules.some(([, label]) => label === page) &&
-      !(page === "Agenda" && superadmin()) && !legacyAllowed(legacyModules.find(([, label]) => label === page)[0])) {
+      !legacyAllowed(legacyModules.find(([, label]) => label === page)[0]) && !(page === "Agenda" && can("agenda"))) {
       $("view").innerHTML = state?.error
         ? `<p role="alert">${esc(state.error)}</p><button type="button" onclick="LMCAssessoria.tenantChanged()">Tentar novamente</button>`
         : `<p role="status">${state?.loading ? "Carregando configuração dos módulos…" : "Este módulo está desativado para o contratante."}</p>`;
@@ -1612,6 +1620,7 @@
     if (page !== "Assessoria" && state?.error) {
       $("view").insertAdjacentHTML("afterbegin", `<div class="note" role="alert">${esc(state.error)} <button type="button" onclick="LMCAssessoria.tenantChanged()">Tentar novamente</button></div>`);
     }
+    window.LMCAuth.syncCompanyTabs?.();
   };
   if (current()) tenantChanged();
 })();

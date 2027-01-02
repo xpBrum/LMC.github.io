@@ -151,6 +151,25 @@ test("administrador não autorizado não vê o módulo de assessoria", async () 
   assert.equal(app.elements.get("assessoria-nav").hidden, true);
 });
 
+test("calendário da empresa respeita acesso e módulo de assessoria", async () => {
+  const demand = { id: 1, tenant_id: "tenant", titulo: "Demanda local", status: "Programada",
+    execucao_em: "2026-06-02", inicio: "09:00:00", termino: "10:00:00" };
+  const allowed = setup({ access: true, config: { modalidade: "assessoria" }, demands: [demand] });
+  const denied = setup({ access: false, config: { modalidade: "assessoria" }, demands: [demand] });
+  const disabled = setup({ access: true, config: { modalidade: "assessoria", modulos: { agenda: false } }, demands: [demand] });
+  await tick();
+  const events = allowed.window.LMCAssessoria.companyCalendar(["2026-06-02"]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].client, "Demanda local");
+  assert.equal(events[0].tenantId, "tenant");
+  assert.equal(denied.window.LMCAssessoria.companyCalendar(["2026-06-02"]).length, 0);
+  assert.equal(disabled.window.LMCAssessoria.companyCalendar(["2026-06-02"]).length, 0);
+  vm.runInContext("page = 'Agenda'; render()", allowed.context);
+  assert.match(allowed.elements.get("view").innerHTML, /Conteúdo de atendimento/);
+  vm.runInContext("page = 'Agenda'; render()", disabled.context);
+  assert.match(disabled.elements.get("view").innerHTML, /desativado/);
+});
+
 test("módulos desativados ocultam navegação, indicadores e edição da demanda vinculada", async () => {
   const app = setup({
     access: true,

@@ -379,12 +379,15 @@
       return;
     }
     if (loadSequence !== tenantLoadSequence) return;
+    const firstTenant = !tenantId;
     tenantId = tenant.id;
     tenantName = tenant.name;
     mediaPaths = files.paths;
     mediaPathsByUrl = files.pathsByUrl;
     app.setData(data.data);
     document.body.classList.add("lmc-authenticated");
+    if (profile.role === "superadmin" && firstTenant) app.openHome?.();
+    else if (app.isHome?.()) app.openWorkspace?.();
     renderAuthBar();
     window.LMCAssessoria?.tenantChanged();
     app.render();
@@ -393,13 +396,17 @@
 
   function switchTenant(id) {
     const selected = tenantList.find((tenant) => tenant.id === id);
-    if (!selected || selected.id === tenantId) return;
+    if (!selected) return;
     if (!selected.active) {
       alert("Esta empresa está desativada.");
       return;
     }
     if (document.querySelector("dialog[open]")) {
       alert("Salve ou feche o formulário aberto antes de trocar de empresa.");
+      return;
+    }
+    if (selected.id === tenantId) {
+      if (app.isHome?.()) app.openWorkspace?.();
       return;
     }
     if (!confirm(`Você está saindo de "${tenantName}" e entrando em "${selected.name}". Deseja continuar?`)) return;
@@ -461,18 +468,40 @@
         const main = document.querySelector("main");
         main.insertBefore(tabs, main.firstChild);
       }
-      tabs.innerHTML = tenantList.filter((item) => item.active !== false).map((item) =>
+      tabs.innerHTML = `<button type="button" class="lmc-company-tab" data-home>Início</button>` + tenantList.filter((item) => item.active !== false).map((item) =>
         `<button type="button" class="lmc-company-tab${item.id === tenantId ? " active" : ""}" data-tenant-id="${escapeHtml(item.id)}" aria-pressed="${item.id === tenantId}">${escapeHtml(item.name)}</button>`
       ).join("");
+      tabs.querySelector("[data-home]").addEventListener("click", () => {
+        if (document.querySelector("dialog[open]")) {
+          alert("Salve ou feche o formulário aberto antes de voltar ao início.");
+          return;
+        }
+        app.openHome?.();
+      });
       tabs.querySelectorAll("[data-tenant-id]").forEach((button) => {
         button.addEventListener("click", () => switchTenant(button.dataset.tenantId));
       });
+      syncCompanyTabs();
     } else if (tabs) {
       tabs.remove();
     }
     bar.innerHTML = `<div class="lmc-auth-bar">
       <span><b>${superadmin ? "Superadmin" : "Administrador"}</b> · ${escapeHtml(tenantName)}</span>
     </div>`;
+  }
+
+  function syncCompanyTabs() {
+    const tabs = document.getElementById("lmc-company-tabs");
+    if (!tabs || profile?.role !== "superadmin") return;
+    const home = !!app.isHome?.();
+    const homeButton = tabs.querySelector("[data-home]");
+    homeButton.classList.toggle("active", home);
+    homeButton.setAttribute("aria-pressed", String(home));
+    tabs.querySelectorAll("[data-tenant-id]").forEach((button) => {
+      const active = !home && button.dataset.tenantId === tenantId;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
   }
 
   function renderCompanies() {
@@ -933,6 +962,7 @@
     save: saveState,
     renderSettings,
     renderCompanies,
+    syncCompanyTabs,
     isSuperadmin: () => profile?.role === "superadmin",
     currentTenantId: () => tenantId,
     loadAgendaCompanies,

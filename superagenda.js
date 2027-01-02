@@ -1,6 +1,7 @@
 (() => {
   const originalAgenda = agenda;
   const originalGo = go;
+  const originalRender = render;
   const colors = ["#79658f", "#ad7687", "#598997", "#8a794f", "#667c69", "#986f5b"];
   let companies = null;
   let loading = false;
@@ -11,8 +12,8 @@
   let filter = "";
   let view = "Semana";
   let entries = [];
-  let managementOpen = false;
   let executiveData = null;
+  let managementOpen = false;
 
   function reset() {
     generation++;
@@ -23,8 +24,8 @@
     tenant = "";
     filter = "";
     entries = [];
-    managementOpen = false;
     executiveData = null;
+    managementOpen = false;
   }
 
   async function load() {
@@ -57,7 +58,7 @@
     }
     if (request !== generation) return;
     loading = false;
-    if (page === "Agenda") render();
+    if (page === "Início") render();
   }
 
   function dayDate(value) {
@@ -90,15 +91,21 @@
     return event.client || event.notes || event.service || event.kind || "Agendamento";
   }
 
-  function collect() {
+  function collect(local = false) {
     entries = [];
-    companies.forEach((company, colorIndex) => {
-      const events = company.id === tenant ? D.events : company.events;
-      const recurring = window.LMCAssessoria?.expandGeneral && executiveData
+    const current = window.LMCAuth.currentTenantId();
+    const localAllowed = window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false;
+    const selectedCompanies = local
+      ? [{ id: current, name: window.LMCAuth.currentTenantName(),
+        events: localAllowed ? D.events : [], executiveEvents: window.LMCAssessoria?.companyCalendar?.(visibleDays()) || [] }]
+      : companies;
+    selectedCompanies.forEach((company, colorIndex) => {
+      const events = local ? company.events : company.id === current ? D.events : company.events;
+      const recurring = !local && window.LMCAssessoria?.expandGeneral && executiveData
         ? window.LMCAssessoria.expandGeneral(executiveData, company.id, visibleDays()) : [];
       const combined = [...(Array.isArray(events) ? events : []), ...(company.executiveEvents || []), ...recurring];
       combined.forEach((event, index) => {
-        if (event && event.status !== "Cancelado" && (!filter || company.id === filter)) {
+        if (event && event.status !== "Cancelado" && (local || !filter || company.id === filter)) {
           const color = /^#[0-9a-f]{6}$/i.test(company.color || "") ? company.color : colors[colorIndex % colors.length];
           entries.push({ event, index, company, color });
         }
@@ -176,38 +183,34 @@
       `<div class="sa-list-row"><time>${esc(dayDate(entry.event.date).toLocaleDateString("pt-BR"))}</time>${card(entry)}</div>`).join("")}</div>` : '<p class="sa-empty">Nenhum registro neste período.</p>';
   }
 
-  function management() {
+  function calendar(local = false) {
+    if (!local && tenant && tenant !== window.LMCAuth.currentTenantId()) reset();
+    if (!local && !companies && !loading && !error) load();
     const allowed = window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false;
-    return `<details class="sa-management" ${managementOpen ? "open" : ""} ontoggle="LMCSuperAgenda.management(this.open)"><summary>Disponibilidade e gestão da empresa atual</summary>${allowed ? originalAgenda() : '<p>A agenda de atendimento desta empresa está desativada. Os compromissos permanecem disponíveis para consulta na agenda geral.</p>'}</details>`;
-  }
-
-  function superAgenda() {
-    if (tenant && tenant !== window.LMCAuth.currentTenantId()) reset();
-    if (!companies && !loading && !error) load();
-    const allowed = window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false;
-    const headingHtml = heading("Agenda", "Acompanhe os compromissos das empresas.",
+    const headingHtml = heading(local ? "Agenda" : "Início", local ? "Acompanhe os compromissos desta empresa." : "Acompanhe os compromissos das empresas.",
       allowed ? btn("+ Novo agendamento", `eventEdit(-1,'${selectedDay}')`, "primary") : "");
     const controls = `<div class="sa-toolbar"><div class="sa-period"><button type="button" onclick="LMCSuperAgenda.shift(-1)" aria-label="Período anterior">‹</button><b>${esc(date.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))}</b><button type="button" onclick="LMCSuperAgenda.shift(1)" aria-label="Próximo período">›</button><button type="button" onclick="LMCSuperAgenda.today()">Hoje</button></div>
       <div class="sa-views" aria-label="Visualização da agenda">${["Dia", "Semana", "Mês", "Lista"].map((name) => `<button type="button" aria-pressed="${name === view}" onclick="LMCSuperAgenda.view('${name}')">${name}</button>`).join("")}</div></div>`;
-    if (loading) return headingHtml + controls + '<p role="status">Carregando agendas das empresas…</p>' + management();
-    if (error) return headingHtml + controls + `<p role="alert">${esc(error)}</p><button type="button" onclick="LMCSuperAgenda.retry()">Tentar novamente</button>` + management();
-    if (!companies) return headingHtml + controls;
-    collect();
-    const options = companies.map((company) => `<option value="${esc(company.id)}" ${filter === company.id ? "selected" : ""}>${esc(company.name)}</option>`).join("");
-    const legend = companies.filter((company) => !filter || filter === company.id).map((company) =>
+    if (!local && loading) return headingHtml + controls + '<p role="status">Carregando agendas das empresas…</p>';
+    if (!local && error) return headingHtml + controls + `<p role="alert">${esc(error)}</p><button type="button" onclick="LMCSuperAgenda.retry()">Tentar novamente</button>`;
+    if (!local && !companies) return headingHtml + controls;
+    collect(local);
+    const options = (companies || []).map((company) => `<option value="${esc(company.id)}" ${filter === company.id ? "selected" : ""}>${esc(company.name)}</option>`).join("");
+    const legend = (companies || []).filter((company) => !filter || filter === company.id).map((company) =>
       `<span><i style="background:${/^#[0-9a-f]{6}$/i.test(company.color || "") ? company.color : colors[companies.indexOf(company) % colors.length]}"></i>${esc(company.name)}</span>`).join("");
     const days = visibleDays();
-    return headingHtml + `<section class="sa-calendar" aria-label="Agenda consolidada">${controls}
-      ${executiveError ? `<p role="alert">Não foi possível carregar as atividades da assessoria: ${esc(executiveError)}. Os compromissos de atendimento continuam disponíveis.</p>` : ""}
+    return headingHtml + `<section class="sa-calendar" aria-label="${local ? "Agenda da empresa" : "Agenda consolidada"}">${controls}
+      ${!local && executiveError ? `<p role="alert">Não foi possível carregar as atividades da assessoria: ${esc(executiveError)}. Os compromissos de atendimento continuam disponíveis.</p>` : ""}
+      ${local ? "" : `
       <div class="sa-filter"><label for="sa-company">Contratante</label><select id="sa-company" onchange="LMCSuperAgenda.filter(this.value)"><option value="">Todos</option>${options}</select><button type="button" onclick="LMCSuperAgenda.retry()">Atualizar</button></div>${allowed ? '<p class="sa-hint">Novos agendamentos são criados na empresa atual.</p>' : ""}
-      <div class="sa-legend">${legend}</div>${view === "Mês" ? month(days) : view === "Lista" ? list(days) : timeline(days)}
-      </section>${management()}`;
+      <div class="sa-legend">${legend}</div>`}${view === "Mês" ? month(days) : view === "Lista" ? list(days) : timeline(days)}
+      </section>${local && allowed ? `<details class="sa-management" ${managementOpen ? "open" : ""} ontoggle="LMCSuperAgenda.management(this.open)"><summary>Disponibilidade e gestão da empresa</summary>${originalAgenda()}</details>` : ""}`;
   }
 
   window.LMCSuperAgenda = {
     reset,
-    retry() { companies = null; error = ""; load(); render(); },
     management(open) { managementOpen = open; },
+    retry() { companies = null; error = ""; load(); render(); },
     filter(value) { filter = value; render(); },
     view(value) { view = value; render(); },
     day(value) { view = "Dia"; pick(value); },
@@ -223,23 +226,33 @@
     open(index) {
       const entry = entries[index];
       if (!entry) return;
-      if (entry.event.source === "assessoria" && entry.company.id === tenant) {
+      const current = window.LMCAuth.currentTenantId();
+      if (entry.event.source === "assessoria" && entry.company.id === current) {
         window.LMCAssessoria.openFromGeneral(entry.event.demandId);
         return;
       }
-      if (entry.company.id === tenant && window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false) {
+      if (entry.company.id === current && window.LMCAssessoria?.legacyAllowed?.("atAgenda") !== false) {
         eventEdit(entry.index);
         return;
       }
       const event = entry.event;
-      show(`<h3>Detalhes do compromisso</h3><p><b>Contratante:</b> ${esc(entry.company.name)}</p><p><b>Cliente / compromisso:</b> ${esc(eventTitle(event))}</p><p><b>Data:</b> ${esc(event.date)} · ${esc(event.start)}${event.end ? ` – ${esc(event.end)}` : ""}</p><p><b>Serviço:</b> ${esc(event.service || event.kind)}</p><p><b>Situação:</b> ${esc(event.status)}</p><p>${entry.company.id === tenant ? "A agenda de atendimento desta empresa está desativada." : "Para editar, selecione essa empresa nas abas superiores."}</p>`);
+      show(`<h3>Detalhes do compromisso</h3><p><b>Contratante:</b> ${esc(entry.company.name)}</p><p><b>Cliente / compromisso:</b> ${esc(eventTitle(event))}</p><p><b>Data:</b> ${esc(event.date)} · ${esc(event.start)}${event.end ? ` – ${esc(event.end)}` : ""}</p><p><b>Serviço:</b> ${esc(event.service || event.kind)}</p><p><b>Situação:</b> ${esc(event.status)}</p><p>${entry.company.id === current ? "A agenda de atendimento desta empresa está desativada." : "Para editar, selecione essa empresa nas abas superiores."}</p>`);
     },
   };
   go = function (name) {
-    if (name === "Agenda" && page !== "Agenda") reset();
+    if (name === "Início" && !window.LMCAuth.isSuperadmin()) return;
+    if (name === "Início" && page !== "Início") reset();
     originalGo(name);
   };
-  agenda = function () {
-    return window.LMCAuth.isSuperadmin() ? superAgenda() : originalAgenda();
+  agenda = function () { return calendar(true); };
+  render = function () {
+    if (page === "Início" && window.LMCAuth.isSuperadmin()) {
+      $("crumb").textContent = page;
+      [...$("nav").querySelectorAll("button")].forEach((button) => button.classList.remove("active"));
+      $("view").innerHTML = calendar();
+    } else {
+      originalRender();
+    }
+    window.LMCAuth.syncCompanyTabs?.();
   };
 })();

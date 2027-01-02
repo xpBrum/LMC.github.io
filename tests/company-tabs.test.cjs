@@ -17,12 +17,25 @@ function setup() {
   let tenants = [];
   let hasSuperadminAccess = true;
   let profile = { role: "superadmin", home_tenant_id: "personal", active: true };
+  let home = false;
 
   function element(id) {
     if (!elements.has(id)) {
       elements.set(id, {
         id,
-        innerHTML: "",
+        _innerHTML: "",
+        get innerHTML() { return this._innerHTML; },
+        set innerHTML(value) {
+          this._innerHTML = value;
+          const button = (tenantId) => ({
+            dataset: { tenantId }, attributes: {},
+            classList: { toggle(_name, active) { this.active = active; } },
+            setAttribute(name, value) { this.attributes[name] = value; },
+            addEventListener(name, callback) { this[name] = callback; },
+          });
+          this.homeButton = value.includes("data-home") ? button() : null;
+          this.buttons = [...value.matchAll(/data-tenant-id="([^"]+)"/g)].map((match) => button(match[1]));
+        },
         classList: { add() {}, remove() {} },
         setAttribute() {},
         addEventListener(name, callback) {
@@ -31,13 +44,8 @@ function setup() {
           this.listenerCounts[name] = (this.listenerCounts[name] || 0) + 1;
         },
         remove() { elements.delete(id); },
-        querySelectorAll() {
-          this.buttons = [...this.innerHTML.matchAll(/data-tenant-id="([^"]+)"/g)].map((match) => ({
-            dataset: { tenantId: match[1] },
-            addEventListener(name, callback) { this[name] = callback; },
-          }));
-          return this.buttons;
-        },
+        querySelector(selector) { return selector === "[data-home]" ? this.homeButton : null; },
+        querySelectorAll() { return this.buttons || []; },
       });
     }
     return elements.get(id);
@@ -67,7 +75,10 @@ function setup() {
         select(value) { selection = value; return this; },
         eq(key, value) { if (table === "tenant_data") { loadedTenant = value; tenant = value; } return this; },
         order: async () => ({ data: tenants, error: null }),
-        maybeSingle: async () => ({ data: profile, error: null }),
+        maybeSingle: async () => ({
+          data: table === "profiles" ? profile : tenants.find((item) => item.id === profile.tenant_id),
+          error: null,
+        }),
         single: async () => {
           if (selection === "events:data->events") {
             agendaRequests.push(tenant);
@@ -113,6 +124,9 @@ function setup() {
     getRenderedData: () => renderedData,
     start: () => window.LMCAuth.start({
       render() {}, setData(data) { renderedData = data; }, getData: () => renderedData,
+      openHome() { home = true; window.LMCAuth.syncCompanyTabs(); },
+      openWorkspace() { home = false; window.LMCAuth.syncCompanyTabs(); },
+      isHome: () => home,
       openSettings() {},
     }),
   };
@@ -149,7 +163,8 @@ test("superadmin abre empresa ativa e vê abas sem cadastro pessoal ou empresa d
   assert.match(tabs, /Empresa A/);
   assert.match(tabs, /Empresa B/);
   assert.doesNotMatch(tabs, /Laís|Empresa C/);
-  assert.match(tabs, /data-tenant-id="a" aria-pressed="true"/);
+  assert.equal(app.elements.get("lmc-company-tabs").homeButton.attributes["aria-pressed"], "true");
+  assert.equal(app.elements.get("lmc-company-tabs").buttons[0].attributes["aria-pressed"], "false");
   assert.equal(app.getRenderedData().clinic !== undefined, true);
   const bar = app.elements.get("lmc-auth-bar").innerHTML;
   assert.doesNotMatch(bar, /lmc-change-password|lmc-settings|lmc-logout/);
@@ -183,7 +198,33 @@ test("troca mantém empresa atual em cancelamento, formulário aberto ou erro de
   app.window.testAuth.setSignOut(() => { logouts += 1; });
   app.elements.get("lmc-logout").click();
   assert.equal(logouts, 1);
-  assert.match(app.elements.get("lmc-company-tabs").innerHTML, /data-tenant-id="b" aria-pressed="true"/);
+  assert.equal(app.elements.get("lmc-company-tabs").buttons[1].attributes["aria-pressed"], "true");
+});
+
+test("início é exclusivo da superadmin e permite retornar à empresa atual sem troca", async () => {
+  const app = setup();
+  app.setTenants([companyA, companyB]);
+  await app.start();
+  const tabs = app.elements.get("lmc-company-tabs");
+  assert.equal(tabs.homeButton.attributes["aria-pressed"], "true");
+  app.setDialogOpen(true);
+  tabs.buttons[0].click();
+  assert.equal(tabs.homeButton.attributes["aria-pressed"], "true");
+  app.setDialogOpen(false);
+  tabs.buttons[0].click();
+  assert.equal(tabs.buttons[0].attributes["aria-pressed"], "true");
+  tabs.homeButton.click();
+  assert.equal(tabs.homeButton.attributes["aria-pressed"], "true");
+  assert.equal(app.getLoadedTenant(), "a");
+});
+
+test("administrador não recebe a aba de início", async () => {
+  const app = setup();
+  app.setProfile({ role: "admin", tenant_id: "a", active: true });
+  app.setTenants([companyA]);
+  await app.start();
+  assert.equal(app.getLoadedTenant(), "a");
+  assert.equal(app.elements.has("lmc-company-tabs"), false);
 });
 
 test("empresa inicial válida é preservada e erro ao carregar outra mantém a atual", async () => {

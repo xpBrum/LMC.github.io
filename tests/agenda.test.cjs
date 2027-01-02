@@ -24,7 +24,8 @@ function loadApp(options = {}) {
       return elements.get(id);
     },
   };
-  const window = { LMCAuth: { start() {}, save() {}, isSuperadmin: () => true, ...options.auth },
+  const window = { LMCAuth: { start() {}, save() {}, isSuperadmin: () => true,
+    currentTenantId: () => "a", currentTenantName: () => "Empresa A", ...options.auth },
     LMCAssessoria: options.executive };
   class FormData {
     constructor(form) { this.values = form.values; }
@@ -136,7 +137,7 @@ test("agenda consolidada filtra empresas, navega e preserva edição da empresa 
     auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => companies },
   });
   vm.runInContext(`D.events = [{date:'2026-06-02', start:'09:00', end:'10:00', client:'Atual'}];
-    pick('2026-06-02'); go('Agenda')`, context);
+    pick('2026-06-02'); go('Início')`, context);
   await new Promise((resolve) => setImmediate(resolve));
   let html = elements.get("view").innerHTML;
   assert.match(html, /Empresa A/);
@@ -163,6 +164,45 @@ test("agenda consolidada filtra empresas, navega e preserva edição da empresa 
   assert.match(elements.get("view").innerHTML, /&lt;Visitante&gt;/);
 });
 
+test("agenda da empresa mostra somente seus compromissos também para a superadmin", async () => {
+  const { context, elements } = loadApp({
+    superAgenda: true,
+    auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => [
+      { id: "a", name: "Empresa A", events: null },
+      { id: "b", name: "Empresa B", events: [{ date: "2026-06-02", start: "09:00", client: "Outra empresa" }] },
+    ] },
+  });
+  vm.runInContext(`D.events = [{date:'2026-06-02', start:'10:00', end:'11:00', client:'Empresa atual'}];
+    pick('2026-06-02'); go('Início')`, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(elements.get("view").innerHTML, /Outra empresa/);
+  vm.runInContext("window.LMCSuperAgenda.filter('b')", context);
+  vm.runInContext("go('Agenda')", context);
+  assert.match(elements.get("view").innerHTML, /Empresa atual/);
+  assert.doesNotMatch(elements.get("view").innerHTML, /Outra empresa|Contratante/);
+  assert.match(elements.get("view").innerHTML, /aria-label="Agenda da empresa"/);
+  assert.match(elements.get("view").innerHTML, /Disponibilidade e gestão da empresa/);
+});
+
+test("agenda de assessoria mostra apenas atividades autorizadas da empresa", () => {
+  let opened;
+  const { context, elements } = loadApp({
+    superAgenda: true,
+    auth: { isSuperadmin: () => false },
+    executive: {
+      legacyAllowed: () => false,
+      companyCalendar: () => [{ date: "2026-06-02", start: "09:00", client: "Demanda local", source: "assessoria", demandId: 7 }],
+      openFromGeneral: (id) => { opened = id; },
+    },
+  });
+  vm.runInContext(`D.events = [{date:'2026-06-02', start:'10:00', client:'Atendimento desativado'}];
+    pick('2026-06-02'); go('Agenda')`, context);
+  assert.match(elements.get("view").innerHTML, /Demanda local/);
+  assert.doesNotMatch(elements.get("view").innerHTML, /Atendimento desativado|Novo agendamento|Disponibilidade e gestão/);
+  vm.runInContext("window.LMCSuperAgenda.open(0)", context);
+  assert.equal(opened, 7);
+});
+
 test("agenda consolidada mantém consulta quando atendimento da empresa está desativado", async () => {
   const { context, elements } = loadApp({
     superAgenda: true,
@@ -170,7 +210,7 @@ test("agenda consolidada mantém consulta quando atendimento da empresa está de
     executive: { legacyAllowed: () => false, generalCalendar: async () => ({ colors: {}, events: [] }) },
   });
   vm.runInContext(`D.events = [{date:'2026-06-02', start:'09:00', end:'10:00', client:'Atual'}];
-    pick('2026-06-02'); go('Agenda')`, context);
+    pick('2026-06-02'); go('Início')`, context);
   await new Promise((resolve) => setImmediate(resolve));
   const html = elements.get("view").innerHTML;
   assert.match(html, /Atual/);
@@ -185,15 +225,17 @@ test("falha de carregamento é visível e a agenda de administrador não muda", 
     superAgenda: true,
     auth: { currentTenantId: () => "a", loadAgendaCompanies: async () => { throw new Error("Falha de rede"); } },
   });
-  vm.runInContext("go('Agenda')", broken.context);
+  vm.runInContext("go('Início')", broken.context);
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(broken.elements.get("view").innerHTML, /Falha de rede/);
   assert.match(broken.elements.get("view").innerHTML, /Tentar novamente/);
-  assert.match(broken.elements.get("view").innerHTML, /Disponibilidade semanal/);
+  assert.doesNotMatch(broken.elements.get("view").innerHTML, /Disponibilidade semanal/);
   const admin = loadApp({ superAgenda: true, auth: { isSuperadmin: () => false } });
   vm.runInContext("go('Agenda')", admin.context);
   assert.match(admin.elements.get("view").innerHTML, /Horários disponíveis/);
   assert.doesNotMatch(admin.elements.get("view").innerHTML, /Contratante/);
+  vm.runInContext("go('Início')", admin.context);
+  assert.equal(vm.runInContext("page", admin.context), "Agenda");
 });
 
 test("agenda consolidada preserva atendimento se a assessoria falhar", async () => {
@@ -203,7 +245,7 @@ test("agenda consolidada preserva atendimento se a assessoria falhar", async () 
     executive: { generalCalendar: async () => { throw new Error("Assessoria indisponível"); } },
   });
   vm.runInContext(`D.events = [{date:'2026-06-02', start:'09:00', end:'10:00', client:'Atual'}];
-    pick('2026-06-02'); go('Agenda')`, context);
+    pick('2026-06-02'); go('Início')`, context);
   await new Promise((resolve) => setImmediate(resolve));
   const html = elements.get("view").innerHTML;
   assert.match(html, /Atual/);
@@ -222,7 +264,7 @@ test("resposta antiga não substitui agenda após troca de empresa", async () =>
     },
   });
 
-  vm.runInContext("go('Agenda')", context);
+  vm.runInContext("go('Início')", context);
   current = "b";
   vm.runInContext("render()", context);
   pending[1]([{ id: "b", name: "Nova empresa", events: null }]);
@@ -246,7 +288,7 @@ test("agenda geral inclui demandas e follow-ups da assessoria sem duplicar regis
       openFromGeneral: (id) => { opened = id; },
     },
   });
-  vm.runInContext("pick('2026-06-02'); go('Agenda')", app.context);
+  vm.runInContext("pick('2026-06-02'); go('Início')", app.context);
   await new Promise((resolve) => setImmediate(resolve));
   const html = app.elements.get("view").innerHTML.split("</section>")[0];
   assert.match(html, /Sem horário definido/);
@@ -268,7 +310,7 @@ test("agenda geral expande séries ao mudar de período", async () => {
         : [],
     },
   });
-  vm.runInContext("pick('2026-06-02'); go('Agenda'); window.LMCSuperAgenda.view('Dia')", app.context);
+  vm.runInContext("pick('2026-06-02'); go('Início'); window.LMCSuperAgenda.view('Dia')", app.context);
   await new Promise((resolve) => setImmediate(resolve));
   assert.doesNotMatch(app.elements.get("view").innerHTML, /<strong>Ocorrência<\/strong>/);
   vm.runInContext("window.LMCSuperAgenda.day('2026-06-09')", app.context);
